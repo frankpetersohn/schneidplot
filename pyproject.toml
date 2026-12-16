@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "schneidplot"
+dynamic = ["version"]
+description = "Schneideplotter-Software für den Mimaki CG-60SR (MGL-IIc / HP-GL)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "BerufsschulCampus Schwalmstadt" }]
+dependencies = [
+    "PySide6>=6.5",
+    "svgelements>=1.9",
+    "pywin32>=306; sys_platform == 'win32'",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8", "ruff>=0.5", "pyinstaller>=6.6"]
+
+[project.gui-scripts]
+schneidplot = "schneidplot.app:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "schneidplot.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 110
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+ignore = ["E501"]

@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="60mm" viewBox="0 0 100 60">
+ <g transform="translate(5,5)">
+  <rect x="0" y="0" width="40" height="20" fill="red"/>
+  <circle cx="70" cy="25" r="10"/>
+  <path d="M 10 40 L 30 40 L 20 50 Z"/>
+ </g>
+ <text x="1" y="1">Hallo</text>
+</svg>

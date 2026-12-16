@@ -1,0 +1,62 @@
+# Baut den Windows-Installer, sobald ein Versions-Tag (z. B. v0.2.0) gepusht wird,
+# und hängt ihn an ein GitHub-Release.
+#   git tag v0.2.0 && git push origin v0.2.0
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows-installer:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Abhängigkeiten installieren
+        run: pip install -e ".[dev]"
+
+      - name: Tests
+        run: pytest -q
+
+      - name: Version bestimmen
+        id: ver
+        shell: bash
+        run: echo "version=$(python -c 'import schneidplot; print(schneidplot.__version__)')" >> "$GITHUB_OUTPUT"
+
+      - name: Programm bündeln (PyInstaller)
+        run: pyinstaller packaging/schneidplot.spec --noconfirm
+
+      - name: Inno Setup installieren
+        run: choco install innosetup -y --no-progress
+
+      - name: Installer bauen
+        run: iscc /DAppVersion=${{ steps.ver.outputs.version }} packaging\installer.iss
+
+      - name: Portable ZIP erstellen
+        shell: pwsh
+        run: Compress-Archive -Path dist\SchneidPlot -DestinationPath "SchneidPlot-${{ steps.ver.outputs.version }}-portable.zip"
+
+      - name: Artefakte hochladen
+        uses: actions/upload-artifact@v4
+        with:
+          name: SchneidPlot-${{ steps.ver.outputs.version }}
+          path: |
+            packaging/Output/*.exe
+            SchneidPlot-*-portable.zip
+
+      - name: GitHub-Release anlegen
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            packaging/Output/*.exe
+            SchneidPlot-*-portable.zip
+          generate_release_notes: true
