@@ -25,6 +25,8 @@ jobs:
 
       - name: Tests
         run: pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
 
       - name: Version bestimmen
         id: ver
