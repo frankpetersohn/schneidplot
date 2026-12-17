@@ -47,17 +47,21 @@ def dialogs(monkeypatch):
 def window(tmp_path, monkeypatch, dialogs):
     """Hauptfenster mit eigenen Einstellungen, ohne echte Drucker."""
     from PySide6.QtCore import QSettings
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import QApplication, QMessageBox
 
     from schneidplot import app, plotcore
+    from schneidplot.text import fonts
 
     qapp = QApplication.instance() or QApplication([])
     ini = str(tmp_path / "settings.ini")
     monkeypatch.setattr(app, "QSettings", lambda *a: QSettings(ini, QSettings.IniFormat))
     monkeypatch.setattr(plotcore, "list_printers", lambda: [])
+    monkeypatch.setattr(fonts, "system_font_dirs", lambda: [FONTS])
+    monkeypatch.setattr(fonts, "default_cache_path", lambda: tmp_path / "fonts.json")
     w = app.MainWindow()
     w.show()
     yield w
+    dialogs.answer = QMessageBox.Discard
     w.close()
     w.deleteLater()
     qapp.processEvents()

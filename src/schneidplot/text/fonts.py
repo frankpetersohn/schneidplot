@@ -136,6 +136,7 @@ class FontIndex:
         self.cache_path = Path(cache_path) if cache_path else default_cache_path()
         self.faces: list[FontFace] = []
         self.errors: dict[str, str] = {}
+        self._families: dict[str, list[FontFace]] | None = None
         self.files_read = 0  # beim letzten scan() neu eingelesene Dateien
 
     def scan(self, progress: Callable[[int, int], None] | None = None) -> None:
@@ -177,17 +178,20 @@ class FontIndex:
             faces += found
         faces.sort(key=lambda f: (f.family.casefold(), f.weight, f.italic, f.style.casefold()))
         self.faces, self.errors, self.files_read = faces, errors, read
+        self._families = None
         if entries != cached:
             self._save_cache(entries)
 
     def families(self) -> dict[str, list[FontFace]]:
         """Familie -> Schnitte, doppelte Schnitte (gleicher Name) nur einmal."""
-        result: dict[str, list[FontFace]] = {}
-        for face in self.faces:
-            styles = result.setdefault(face.family, [])
-            if all(f.style != face.style for f in styles):
-                styles.append(face)
-        return result
+        if self._families is None:
+            result: dict[str, list[FontFace]] = {}
+            for face in self.faces:
+                styles = result.setdefault(face.family, [])
+                if all(f.style != face.style for f in styles):
+                    styles.append(face)
+            self._families = result
+        return self._families
 
     def find(self, ref: FontRef) -> FontFace | None:
         """Genau dieser Schnitt, bei mehreren Dateien bevorzugt die mit dem passenden Namen."""
