@@ -4,7 +4,7 @@
 
 SchneidPlot ersetzt FineCut, das alte Illustrator-Plugin von Mimaki, für den Schneideplotter **Mimaki CG-60SR** am BerufsschulCampus Schwalmstadt. Die Anwendung öffnet SVG- und HPGL-Dateien, zeigt sie auf dem Material an, man ordnet sie dort an und schickt sie als MGL-IIc/HP-GL per RAW-Druck an den Windows-Druckertreiber.
 
-**Stand:** v0.1.0 wurde an der echten Hardware getestet und funktioniert (Dezember 2026).
+**Stand:** v0.2.0 (Dezember 2026) ergänzt Text und Projekte. An der echten Hardware getestet sind v0.1.0 und die Textfunktion bis Phase 3 (Kurve). Der Test für Phase 4 (Pfad aus Motiv) steht noch aus.
 
 ## Befehle
 

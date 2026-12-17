@@ -55,6 +55,7 @@ python -m schneidplot
 2. Links im Panel tippen. Die Vorschau zeigt genau die Konturen, die geschnitten werden.
 3. **Versalhöhe** ist die Höhe eines „H“ in mm. Mit **Auf Breite einpassen** gibt man stattdessen die Breite vor.
 
+- **Einrücken:** Leerzeichen am Zeilenanfang schieben die Zeile nach rechts, bei rechtsbündigem Text schieben Leerzeichen am Ende sie nach links.
 - **Schrift:** Ein Klick auf den Schriftnamen öffnet die Liste mit Vorschau, Suche und Favoriten (Stern).
 - **Künstlich fett/kursiv** erscheint nur, wenn die Schrift keinen echten Schnitt dafür hat.
 - **Entgitterlinien** entfallen mit einer Warnung, wenn sie einem Buchstaben näher als 0,5 mm kämen.

@@ -226,3 +226,8 @@ Diese Punkte gehen den Angaben oben vor.
 - **Ecken:** Knicke ab 30° bleiben Ecken, kleinere gelten als Teil einer Rundung.
 - **HPGL-Motive** gehen ebenfalls.
 - **Warnung bei Berührung:** Wachsen auf Bogen, Stempel, Kurve oder Pfad getrennte Buchstaben zusammen, gibt es eine Warnung.
+
+### Korrektur nach Phase 4 (17.12.2026)
+
+- **Leerzeichen am Zeilenrand** rücken die sichtbaren Buchstaben ein: linksbündig die am Anfang, rechtsbündig die am Ende, zentriert beide je zur Hälfte. Das gilt auch auf Bogen, Stempel, Kurve und Pfad. Ein Tabulator zählt vier Leerzeichen.
+- Die **Einpassbreite** gilt weiter für die sichtbaren Buchstaben.

@@ -75,7 +75,7 @@ Ein Probelauf ohne Release geht auch: Unter *Actions › Release › Run workflo
 | **Mimaki-Treiber** | Der Installer kann sie nicht mitbringen, sie stehen unter Mimakis Lizenz. | Wie bisher separat installieren, siehe docs/PLOTTER.md |
 | **Programmsymbol** | Noch keins vorhanden | `packaging/schneidplot.ico` ablegen (256×256, mehrere Größen). Spec und Installer übernehmen es automatisch. |
 | **Updates** | Kein automatisches Update | Neue Setup.exe einfach drüberinstallieren, die Einstellungen bleiben erhalten. |
-| **Paketgröße** | Qt ist groß | Schätzung, noch nicht unter Windows gemessen: Installer einige 10 MB, installiert gut 100 MB. Der Linux-Probebuild war 194 MB groß. Mit weiteren Excludes lässt sich das noch verkleinern. |
+| **Paketgröße** | Qt ist groß | Unter Windows ist das Bundle von v0.2.0 rund 127 MB groß, der Installer ist durch die Kompression kleiner. Mit weiteren Excludes lässt sich das noch verkleinern. |
 
 ## Alternativen (zur Einordnung)
 
