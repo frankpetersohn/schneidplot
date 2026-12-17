@@ -19,13 +19,15 @@ from PySide6.QtWidgets import (
 
 from schneidplot.gui.font_dialog import FontDialog
 from schneidplot.gui.widgets import spin
-from schneidplot.text.spec import FontRef
+from schneidplot.text.spec import ArcArrangement, Arrangement, FontRef, StampArrangement, StraightArrangement
 
 if TYPE_CHECKING:
     from schneidplot.app import MainWindow
     from schneidplot.gui.text_item import TextItem
 
 DEBOUNCE_MS = 150
+ARRANGEMENT_LABELS = (("Gerade", "straight"), ("Bogen", "arc"), ("Stempel", "stamp"))
+SIDE_LABELS = (("Außen (oben lesbar)", "outside"), ("Innen (unten lesbar)", "inside"))
 ALIGN_LABELS = (("Links", "left"), ("Zentriert", "center"), ("Rechts", "right"))
 
 
@@ -77,6 +79,36 @@ class TextPanel(QGroupBox):
         f.addRow("Ergibt:", self.cap_result)
         self._form = f
 
+        self.arrangement = QComboBox()
+        for label, value in ARRANGEMENT_LABELS:
+            self.arrangement.addItem(label, value)
+        self.bottom_text = QPlainTextEdit()
+        self.bottom_text.setPlaceholderText("Unterer Text …")
+        self.bottom_text.setFixedHeight(52)
+        self.bottom_text.setTabChangesFocus(True)
+        self.radius = spin(1, 2500, 50)
+        self.radius.setToolTip("Radius der Leitlinie")
+        self.side = QComboBox()
+        for label, value in SIDE_LABELS:
+            self.side.addItem(label, value)
+        self.angle = spin(-360, 360, 0, 1, " °", 5)
+        self.angle.setToolTip("Lage der Textmitte auf dem Kreis: 0° = oben, 90° = rechts, 180° = unten")
+        self.offset = spin(-500, 500, 0, 1, " mm", 0.5)
+        self.offset.setToolTip("Abstand zwischen Leitlinie und Text")
+        self.min_gap = spin(0, 500, 5)
+        self.min_gap.setToolTip("Warnen, wenn oberer und unterer Text sich näher kommen")
+        self.gap_result = QLabel()
+        self.cut_guide = QCheckBox("Leitlinie mitschneiden")
+        f.addRow("Anordnung:", self.arrangement)
+        f.addRow("Unten:", self.bottom_text)
+        f.addRow("Radius:", self.radius)
+        f.addRow("Seite:", self.side)
+        f.addRow("Textmitte:", self.angle)
+        f.addRow("Linienabstand:", self.offset)
+        f.addRow("Mindestlücke:", self.min_gap)
+        f.addRow("Lücke:", self.gap_result)
+        f.addRow("", self.cut_guide)
+
         self.align = QComboBox()
         for label, value in ALIGN_LABELS:
             self.align.addItem(label, value)
@@ -120,7 +152,13 @@ class TextPanel(QGroupBox):
         info.setStyleSheet("color:#666;")
         f.addRow(info)
 
+        self.side.currentIndexChanged.connect(self._side_changed)
         self.text.textChanged.connect(self._changed)
+        self.bottom_text.textChanged.connect(self._changed)
+        self.arrangement.currentIndexChanged.connect(self._changed)
+        self.cut_guide.toggled.connect(self._changed)
+        for s in (self.radius, self.angle, self.offset, self.min_gap):
+            s.valueChanged.connect(self._changed)
         self.style.currentIndexChanged.connect(self._changed)
         self.align.currentIndexChanged.connect(self._changed)
         for c in (self.bold, self.italic, self.fit, self.frame, self.rows, self.words):
@@ -136,9 +174,52 @@ class TextPanel(QGroupBox):
     def set_item(self, item: TextItem | None) -> None:
         if item is not self.item:
             self.flush()
+            # Werte des vorigen Felds nicht übernehmen, wenn man die Anordnung wechselt
+            self._load_round(ArcArrangement())
+            self._load_round(StampArrangement())
         self.item = item
         if item is not None:
             self.load()
+
+    def _load_round(self, a: ArcArrangement | StampArrangement) -> None:
+        loading, self._loading = self._loading, True
+        self.radius.setValue(a.radius_mm)
+        self.offset.setValue(a.offset_mm)
+        if isinstance(a, ArcArrangement):
+            self.side.setCurrentIndex(self.side.findData(a.side))
+            self.angle.setValue(a.angle_deg)
+        else:
+            if self.bottom_text.toPlainText() != a.bottom_text:
+                self.bottom_text.setPlainText(a.bottom_text)
+            self.min_gap.setValue(a.min_gap_mm)
+        self._loading = loading
+
+    def _arrangement(self) -> Arrangement:
+        kind = self.arrangement.currentData()
+        if kind == "arc":
+            return ArcArrangement(
+                radius_mm=self.radius.value(),
+                side=self.side.currentData(),
+                angle_deg=self.angle.value(),
+                offset_mm=self.offset.value(),
+            )
+        if kind == "stamp":
+            return StampArrangement(
+                radius_mm=self.radius.value(),
+                offset_mm=self.offset.value(),
+                bottom_text=self.bottom_text.toPlainText(),
+                min_gap_mm=self.min_gap.value(),
+            )
+        return StraightArrangement()
+
+    def _side_changed(self) -> None:
+        """Außen steht Text meist oben, innen unten. Eigene Winkel bleiben stehen."""
+        if self._loading:
+            return
+        usual, new = (0, 180) if self.side.currentData() == "inside" else (180, 0)
+        if self.angle.value() == usual:
+            self.angle.setValue(new)
+        self._changed()
 
     def load(self) -> None:
         """Alle Felder aus dem Element füllen."""
@@ -167,6 +248,10 @@ class TextPanel(QGroupBox):
         self.fit.setChecked(spec.fit_width_mm is not None)
         if spec.fit_width_mm is not None:
             self.fit_width.setValue(spec.fit_width_mm)
+        self.arrangement.setCurrentIndex(self.arrangement.findData(spec.arrangement.type))
+        if self.item.is_round():
+            self._load_round(spec.arrangement)
+        self.cut_guide.setChecked(spec.cut_guide)
         self.align.setCurrentIndex(self.align.findData(spec.align))
         self.line_spacing.setValue(spec.line_spacing_pct)
         self.tracking.setValue(spec.tracking_pct)
@@ -183,11 +268,28 @@ class TextPanel(QGroupBox):
         if item is None:
             return
         self._loading = True
-        self.pos_x.setValue(item.pos().x())
-        self.pos_y.setValue(item.pos().y())
+        pos = item.anchor_scene() if item.is_round() else item.pos()
+        self.pos_x.setValue(pos.x())
+        self.pos_y.setValue(pos.y())
         self.mirror.setChecked(item.mirrored)
         self._loading = False
-        fitted = self.fit.isChecked()
+        kind = item.spec.arrangement.type
+        straight = kind == "straight"
+        show = self._form.setRowVisible
+        for w in (self.fit, self.align, self.rows, self.words):
+            show(w, straight)
+        for w in (self.radius, self.offset, self.cut_guide):
+            show(w, not straight)
+        for w in (self.side, self.angle):
+            show(w, kind == "arc")
+        for w in (self.bottom_text, self.min_gap):
+            show(w, kind == "stamp")
+        show(self.gap_result, item.layout.gap_mm is not None)
+        if item.layout.gap_mm is not None:
+            self.gap_result.setText(f"{item.layout.gap_mm:.1f} mm".replace(".", ","))
+        self._form.labelForField(self.pos_x).setText("X (↑):" if straight else "Mitte X (↑):")
+        self._form.labelForField(self.pos_y).setText("Y (←):" if straight else "Mitte Y (←):")
+        fitted = straight and self.fit.isChecked()
         self._form.setRowVisible(self.cap, not fitted)
         self._form.setRowVisible(self.fit_width, fitted)
         self._form.setRowVisible(self.cap_result, fitted)
@@ -227,6 +329,8 @@ class TextPanel(QGroupBox):
                 cap_height_mm=self.cap.value(),
                 fit_width_mm=self.fit_width.value() if self.fit.isChecked() else None,
                 align=self.align.currentData(),
+                arrangement=self._arrangement(),
+                cut_guide=self.cut_guide.isChecked(),
                 line_spacing_pct=self.line_spacing.value(),
                 tracking_pct=self.tracking.value(),
                 weed_frame=self.frame.isChecked(),
@@ -280,5 +384,9 @@ class TextPanel(QGroupBox):
     def _position_changed(self) -> None:
         if not self._loading and self.item is not None:
             self.flush()
-            self.item.setPos(QPointF(self.pos_x.value(), self.pos_y.value()))
+            target = QPointF(self.pos_x.value(), self.pos_y.value())
+            if self.item.is_round():
+                self.item.place_anchor(target)
+            else:
+                self.item.setPos(target)
             self.window_.update_scene_rect()

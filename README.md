@@ -58,6 +58,9 @@ python -m schneidplot
 - **Schrift:** Ein Klick auf den Schriftnamen öffnet die Liste mit Vorschau, Suche und Favoriten (Stern).
 - **Künstlich fett/kursiv** erscheint nur, wenn die Schrift keinen echten Schnitt dafür hat.
 - **Entgitterlinien** entfallen mit einer Warnung, wenn sie einem Buchstaben näher als 0,5 mm kämen.
+- **Kreis und Stempel:** Unter **Anordnung** „Bogen“ oder „Stempel“ wählen. Der Bogen steht außen oder innen auf dem Kreis, der Stempel hat oben und unten je einen Text. Am Kreuz in der Mitte lässt sich das Feld verschieben.
+- **Leitlinie:** Der gestrichelte Kreis wird nur mitgeschnitten, wenn man es im Panel einschaltet.
+- **Mehrere Textfelder:** Für jedes Feld erneut **T** drücken und klicken, oder ein Feld mit Strg+D duplizieren.
 - **Spiegelschrift** ist in der Ansicht deutlich markiert, und vor dem Plotten fragt SchneidPlot nach.
 - **Warngrenzen** und ein **eigener Schriftordner** stehen unter *Datei › Einstellungen für Texte*.
 - Öffnet man ein Projekt auf einem PC ohne die verwendete Schrift, erscheint eine Ersatzschrift mit Warnung. Das Projekt merkt sich die ursprüngliche Schrift.

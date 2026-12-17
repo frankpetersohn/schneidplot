@@ -26,6 +26,7 @@ Druck, Geschwindigkeit und Messer-Offset sind die Werkzeugeinstellungen CUT1 bis
 
 - Ursprung **unten rechts** (von vorn gesehen)
 - **X** = Vorschubrichtung (Blatt vor/zurück), **Y** = Wagenrichtung (quer)
+- **Ausrichtung bestätigt (Dezember 2026):** Der Schnitt entspricht der Darstellung in SchneidPlot, auch bei Textfeldern.
 - Der Plotter hält ab dem gesetzten Ursprung einen eigenen Randabstand. Beim ersten Test lagen zwischen Materialkante und Schnitt ca. 20 mm, plus der eingestellte Versatz.
 
 ## Befehlssprache MGL-IIc (HP-GL-kompatibel)

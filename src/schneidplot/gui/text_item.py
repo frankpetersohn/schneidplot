@@ -5,16 +5,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPen, QTransform
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetricsF, QPainterPath, QPen, QTransform
+from PySide6.QtWidgets import QGraphicsItem
 
-from schneidplot.gui.items import PlotItem
+from schneidplot import plotcore
+from schneidplot.gui.items import PlotItem, to_path
 from schneidplot.text.layout import TextLayout, layout_text
-from schneidplot.text.spec import TextSpec
+from schneidplot.text.spec import StampArrangement, StraightArrangement, TextSpec
 
 if TYPE_CHECKING:
     from schneidplot.app import MainWindow
 
 COL_MARK = QColor(190, 0, 110)
+COL_GUIDE = QColor(120, 120, 120)
+HANDLE_PX = 7  # halbe Größe des Griffs am Kreismittelpunkt
 
 
 class TextItem(PlotItem):
@@ -25,6 +29,7 @@ class TextItem(PlotItem):
         self.spec = spec
         self.layout = TextLayout()
         self.font_missing = False
+        self._guide_path = QPainterPath()
         self.refresh()
 
     def clone(self) -> TextItem:
@@ -32,16 +37,24 @@ class TextItem(PlotItem):
         c.copy_transform(self)
         return c
 
+    def is_round(self) -> bool:
+        """Text auf einem Kreis, der Ausrichtungspunkt ist dann der Mittelpunkt."""
+        return not isinstance(self.spec.arrangement, StraightArrangement)
+
     # --- Inhalt ----------------------------------------------------------- #
 
     def set_spec(self, spec: TextSpec) -> None:
         """Einziger Weg, den Text zu ändern. Der Ausrichtungspunkt bleibt liegen."""
         if spec == self.spec:
             return
+        was_round, center = self.is_round(), self.rect_mm().center()
         anchor = self.anchor_scene()
         self.spec = spec
         self.refresh()
-        self.place_anchor(anchor)
+        if self.is_round() == was_round:
+            self.place_anchor(anchor)
+        else:  # der Ausrichtungspunkt bedeutet jetzt etwas anderes, Feldmitte halten
+            self.place_anchor(self.anchor_scene() + center - self.rect_mm().center())
 
     def refresh_in_place(self) -> None:
         anchor = self.anchor_scene()
@@ -73,14 +86,21 @@ class TextItem(PlotItem):
                 0,
                 f"Die Schrift „{f.family} {f.style}“ fehlt auf diesem PC, angezeigt wird eine Ersatzschrift.",
             )
-        self.name = " ".join(self.spec.text.split()) or "(leerer Text)"
+        texts = [self.spec.text]
+        if isinstance(self.spec.arrangement, StampArrangement):
+            texts.append(self.spec.arrangement.bottom_text)
+        self.name = " / ".join(t for t in (" ".join(t.split()) for t in texts) if t) or "(leerer Text)"
 
-        if not self.layout.polylines:  # Platzhalter, damit das Feld anklickbar bleibt
+        # Platzhalter, damit ein leeres Feld anklickbar bleibt
+        if not self.layout.polylines and self.layout.guides:
+            _, _, self.w, self.h = plotcore.bbox(self.layout.guides)
+        elif not self.layout.polylines:
             self.h = 2 * self.spec.cap_height_mm
             self.w = self.spec.cap_height_mm
             self.layout.anchor = (0.0, {"left": self.h, "center": self.h / 2, "right": 0.0}[self.spec.align])
-        weed = self.layout.weed_lines + ([self.layout.frame] if self.layout.frame else [])
-        self.set_geometry(self.layout.polylines, weed)
+        self.prepareGeometryChange()
+        self._guide_path = to_path(self.layout.guides)
+        self.set_geometry(self.layout.letters_and_guides(), self.layout.weeding())
 
     # --- Ausrichtungspunkt ------------------------------------------------ #
 
@@ -92,7 +112,39 @@ class TextItem(PlotItem):
         p = self.pos() + point - self.anchor_scene()
         self.place(QPointF(round(p.x(), 4), round(p.y(), 4)))
 
+    def itemChange(self, change, value):
+        # Kreistext rastet mit dem Mittelpunkt ein, nicht mit der Ecke
+        if (
+            change == QGraphicsItem.ItemPositionChange
+            and self._snap
+            and self.is_round()
+            and self.window.snap_enabled()
+        ):
+            g = self.window.snap_step()
+            to_center = self.anchor_scene() - self.pos()
+            center = value + to_center
+            return QPointF(round(center.x() / g) * g, round(center.y() / g) * g) - to_center
+        return super().itemChange(change, value)
+
     # --- Darstellung ------------------------------------------------------ #
+
+    def _handle_rect(self) -> QRectF:
+        """Griff am Kreismittelpunkt, auf dem Bildschirm immer gleich groß."""
+        s = HANDLE_PX / self.window.view.px_per_mm()
+        return QRectF(self.layout.anchor[0] - s, self.layout.anchor[1] - s, 2 * s, 2 * s)
+
+    def boundingRect(self) -> QRectF:
+        r = super().boundingRect()
+        if self.is_round():
+            r = r.united(self._guide_path.boundingRect())
+        return r
+
+    def shape(self) -> QPainterPath:
+        p = super().shape()
+        if self.is_round():
+            p.addRect(self._handle_rect())
+            p.setFillRule(Qt.WindingFill)
+        return p
 
     def mouseDoubleClickEvent(self, event):
         self.window.edit_text(self)
@@ -117,6 +169,22 @@ class TextItem(PlotItem):
             pen.setCosmetic(True)
             painter.setPen(pen)
             painter.drawRect(rect)
+            painter.restore()
+        if self.is_round():
+            painter.save()
+            if not self.layout.cut_guides:  # sonst gehört die Leitlinie zu den Konturen
+                pen = QPen(COL_GUIDE, 1, Qt.DashLine)
+                pen.setCosmetic(True)
+                painter.setPen(pen)
+                painter.setBrush(Qt.NoBrush)
+                painter.drawPath(self._guide_path)
+            pen = QPen(COL_GUIDE, 1.5)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            r = self._handle_rect()
+            c = r.center()
+            painter.drawLine(QPointF(r.left(), c.y()), QPointF(r.right(), c.y()))
+            painter.drawLine(QPointF(c.x(), r.top()), QPointF(c.x(), r.bottom()))
             painter.restore()
         super().paint(painter, option, widget)
 

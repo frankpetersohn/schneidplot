@@ -7,6 +7,9 @@ Gerechnet wird ganzzahlig mit 1000 Einheiten pro mm.
 
 from __future__ import annotations
 
+import math
+from dataclasses import dataclass
+
 import pyclipper
 
 Contour = list[tuple[float, float]]
@@ -109,9 +112,64 @@ def has_thin_strokes(contours: list[Contour], min_stroke_mm: float) -> bool:
 
 def rect_hits(contours: list[Contour], x0: float, y0: float, x1: float, y1: float) -> bool:
     """Liegt ein Teil der gefüllten Konturen in diesem Rechteck?"""
+    return area_hits(contours, [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]])
+
+
+def area_hits(contours: list[Contour], area: list[Contour]) -> bool:
+    """Überschneiden sich die gefüllten Konturen mit der Fläche 'area'?"""
     pc = _clipper(contours)
-    clip = _to_int([[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]])
+    clip = _to_int(area)
     if pc is None or not clip:
         return False
     pc.AddPaths(clip, pyclipper.PT_CLIP, True)
     return bool(pc.Execute(pyclipper.CT_INTERSECTION, pyclipper.PFT_NONZERO, pyclipper.PFT_NONZERO))
+
+
+# --------------------------------------------------------------------------- #
+# Pfade für Text
+# --------------------------------------------------------------------------- #
+
+
+def circle(radius: float, segment_mm: float = 0.5, tolerance_mm: float = 0.02) -> Contour:
+    """Kreis um (0,0), gegen den Uhrzeigersinn, in Linienstücke zerlegt."""
+    by_length = 2 * math.pi * radius / segment_mm
+    by_deviation = math.pi / math.acos(max(0.0, 1 - tolerance_mm / radius))
+    n = max(12, math.ceil(by_length), math.ceil(by_deviation))
+    return [
+        (radius * math.cos(2 * math.pi * i / n), radius * math.sin(2 * math.pi * i / n)) for i in range(n)
+    ]
+
+
+@dataclass(frozen=True)
+class CirclePath:
+    """
+    Grundlinie auf einem Kreis um (0,0). Außen läuft der Text im Uhrzeigersinn, innen
+    dagegen. 's' ist die Bogenlänge ab der Textmitte, 'angle_deg' deren Lage (0 = oben,
+    im Uhrzeigersinn).
+    """
+
+    radius: float
+    angle_deg: float = 0.0
+    inside: bool = False
+
+    @property
+    def length(self) -> float:
+        return 2 * math.pi * self.radius
+
+    def at(self, s: float) -> tuple[float, float, float, float]:
+        """Punkt und Laufrichtung (x, y, dx, dy) bei der Bogenlänge s."""
+        a = math.radians(self.angle_deg) + (-s if self.inside else s) / self.radius
+        sin, cos = math.sin(a), math.cos(a)
+        direction = (-cos, sin) if self.inside else (cos, -sin)
+        return self.radius * sin, self.radius * cos, *direction
+
+
+def bend(contours: list[Contour], pivot: float, s: float, path: CirclePath) -> list[Contour]:
+    """
+    Setzt ein Glyph auf den Pfad: Der Punkt 'pivot' auf der Grundlinie (y = 0) kommt an die
+    Bogenlänge s, das Glyph dreht sich als Ganzes in die Tangente.
+    """
+    px, py, dx, dy = path.at(s)
+    return [
+        [(px + (x - pivot) * dx - y * dy, py + (x - pivot) * dy + y * dx) for x, y in c] for c in contours
+    ]

@@ -2,12 +2,13 @@
 TextSpec -> Polylinien in mm.
 
 Gerechnet wird in Textkoordinaten (x nach rechts, y nach oben, Ursprung = Grundlinie
-der ersten Zeile am Ausrichtungspunkt). Am Schluss wird wie bei load_svg in
+der ersten Zeile am Ausrichtungspunkt, bei Kreistext der Mittelpunkt). Am Schluss wird wie bei load_svg in
 Plotterachsen gedreht: Text oben -> Plotter +X, Text rechts -> Plotter -Y.
 """
 
 from __future__ import annotations
 
+import math
 import threading
 from dataclasses import dataclass, field
 
@@ -16,9 +17,9 @@ from schneidplot.text import geometry, outlines
 from schneidplot.text.fonts import FontFace, LoadedFont, load_font
 from schneidplot.text.geometry import Contour
 from schneidplot.text.shaping import shape_line
-from schneidplot.text.spec import TextSpec
+from schneidplot.text.spec import ArcArrangement, StampArrangement, StraightArrangement, TextSpec
 
-WEED_CLEARANCE_MM = 0.5  # Mindestabstand der Entgitterlinien zu den Buchstaben
+WEED_CLEARANCE_MM = 0.5  # Mindestabstand von Entgitter- und Leitlinien zu den Buchstaben
 
 # Geladene Schriften werden geteilt und sind nicht threadsicher
 _lock = threading.RLock()
@@ -37,13 +38,23 @@ class TextLayout:
     polylines: list[Polyline] = field(default_factory=list)
     weed_lines: list[Polyline] = field(default_factory=list)
     frame: Polyline | None = None
-    guides: list[Polyline] = field(default_factory=list)  # Leitlinien, ab Phase 2
-    anchor: tuple[float, float] = (0.0, 0.0)  # Ausrichtungspunkt auf der 1. Grundlinie
+    guides: list[Polyline] = field(default_factory=list)  # Leitlinien
+    cut_guides: bool = False  # Leitlinien mitschneiden
+    # Ausrichtungspunkt auf der 1. Grundlinie, bei Kreistext der Mittelpunkt
+    anchor: tuple[float, float] = (0.0, 0.0)
     cap_height_mm: float = 0.0  # nach dem Einpassen
+    gap_mm: float | None = None  # Stempel: kleinste Lücke zwischen oberem und unterem Text
     warnings: list[str] = field(default_factory=list)
 
+    def letters_and_guides(self) -> list[Polyline]:
+        return self.polylines + (self.guides if self.cut_guides else [])
+
+    def weeding(self) -> list[Polyline]:
+        return self.weed_lines + ([self.frame] if self.frame else [])
+
     def all_polylines(self) -> list[Polyline]:
-        return self.polylines + self.weed_lines + ([self.frame] if self.frame else [])
+        """Alles, was geschnitten wird."""
+        return self.letters_and_guides() + self.weeding()
 
 
 @dataclass
@@ -51,6 +62,17 @@ class _Block:
     contours: list[Contour]  # verschmolzen
     rows: list[list[list[Contour]]]  # Zeile -> Wort -> Konturen (unverschmolzen)
     missing: list[str]
+    warnings: list[str] = field(default_factory=list)
+    gap_mm: float | None = None
+
+
+@dataclass
+class _Glyph:
+    """Glyph einer geraden Zeile mit Grundlinie y = 0."""
+
+    word: int
+    pivot: float  # Mitte des Vorschubs, darum dreht es sich auf einem Pfad
+    contours: list[Contour]
 
 
 def layout_text(
@@ -65,21 +87,32 @@ def layout_text(
     with _lock:
         font = load_font(face)
         cap = spec.cap_height_mm
-        block = _set_block(spec, font, cap, segment_mm, kerning)
-        if spec.fit_width_mm and block.contours:
+        straight = isinstance(spec.arrangement, StraightArrangement)
+        set_block = _set_straight if straight else _set_round
+        block = set_block(spec, _Setter(spec, font, cap, segment_mm, kerning))
+        if straight and spec.fit_width_mm and block.contours:
             # Alles skaliert mit der Versalhöhe. Die zweite Runde gleicht nur noch aus,
             # dass Kurven je nach Größe anders zerlegt werden.
             for _ in range(2):
                 x0, _, x1, _ = geometry.bounds(block.contours)
                 cap *= spec.fit_width_mm / (x1 - x0)
-                block = _set_block(spec, font, cap, segment_mm, kerning)
+                block = set_block(spec, _Setter(spec, font, cap, segment_mm, kerning))
 
-    warnings = []
+    guide = [] if straight else [geometry.circle(spec.arrangement.radius_mm, segment_mm)]
+    warnings = list(block.warnings)
     if block.missing:
         chars = " ".join(f"„{c}“" for c in block.missing)
         warnings.append(f"Nicht in der Schrift enthalten, wird nicht geschnitten: {chars}")
     if not block.contours:
-        return TextLayout(cap_height_mm=cap, warnings=warnings)
+        if not guide:
+            return TextLayout(cap_height_mm=cap, warnings=warnings)
+        plotter, closed = _to_plotter(geometry.bounds(guide))
+        return TextLayout(
+            guides=[closed(c) for c in guide],
+            anchor=plotter((0.0, 0.0)),
+            cap_height_mm=cap,
+            warnings=warnings,
+        )
     if cap < limits.min_cap_height_mm:
         warnings.append(
             f"Versalhöhe {_num(cap)} mm ist kleiner als {_num(limits.min_cap_height_mm)} mm, "
@@ -90,7 +123,19 @@ def layout_text(
             f"Striche dünner als {_num(limits.min_stroke_mm)} mm, sie können beim Entgittern reißen."
         )
 
-    box = geometry.bounds(block.contours)
+    cut_guides = bool(guide) and spec.cut_guide
+    if cut_guides:
+        radius, c = spec.arrangement.radius_mm, WEED_CLEARANCE_MM
+        ring = [geometry.circle(radius + c)]
+        if radius > c:
+            ring.append(geometry.circle(radius - c)[::-1])
+        if geometry.area_hits(block.contours, ring):
+            warnings.append(
+                f"Die Leitlinie wird mitgeschnitten und kommt den Buchstaben näher als {_num(c)} mm. "
+                "Bitte den Abstand zur Leitlinie vergrößern."
+            )
+
+    box = geometry.bounds(block.contours + (guide if cut_guides else []))
     frame = None
     if spec.weed_frame:
         m = spec.weed_frame_margin_mm
@@ -101,7 +146,22 @@ def layout_text(
     if skipped:
         warnings.append(f"{skipped} Entgitterlinie(n) weggelassen, zu wenig Platz zwischen den Buchstaben.")
 
-    # in Plotterachsen drehen, linke untere Ecke = (0,0)
+    plotter, closed = _to_plotter(box)
+    return TextLayout(
+        polylines=[closed(c) for c in block.contours],
+        weed_lines=[([plotter(p) for p in line], False) for line in lines],
+        frame=closed(frame) if frame else None,
+        guides=[closed(c) for c in guide],
+        cut_guides=cut_guides,
+        anchor=plotter((0.0, 0.0)),
+        cap_height_mm=cap,
+        gap_mm=block.gap_mm,
+        warnings=warnings,
+    )
+
+
+def _to_plotter(box):
+    """Drehung in Plotterachsen, so dass die linke untere Ecke von 'box' auf (0,0) liegt."""
     _, y0, x1, _ = box
 
     def plotter(p: tuple[float, float]) -> tuple[float, float]:
@@ -111,69 +171,146 @@ def layout_text(
         pts = [plotter(p) for p in c]
         return pts + pts[:1], True
 
-    return TextLayout(
-        polylines=[closed(c) for c in block.contours],
-        weed_lines=[([plotter(p) for p in line], False) for line in lines],
-        frame=closed(frame) if frame else None,
-        anchor=plotter((0.0, 0.0)),
-        cap_height_mm=cap,
-        warnings=warnings,
-    )
+    return plotter, closed
 
 
 def _num(v: float) -> str:
     return f"{v:.1f}".replace(".", ",")
 
 
-def _set_block(spec: TextSpec, font: LoadedFont, cap: float, segment_mm: float, kerning: bool) -> _Block:
-    """Setzt alle Zeilen bei der Versalhöhe 'cap'."""
-    # Künstlich fett macht das H oben und unten dicker. Das wird vorher abgezogen.
-    bold = outlines.BOLD_OFFSET * cap if spec.synthetic_bold else 0.0
-    scale = (cap - 2 * bold) / font.cap_height_units
-    pitch = cap / font.cap_height_units * font.line_height_units * spec.line_spacing_pct / 100
-    shear = outlines.ITALIC_SHEAR if spec.synthetic_italic else 0.0
-    tracking = spec.tracking_pct / 100 * cap / scale
+class _Setter:
+    """Setzt einzelne Zeilen bei einer bestimmten Versalhöhe."""
 
-    rows: list[list[list[Contour]]] = []
-    missing: list[str] = []
-    shapes: dict[str, list[Contour]] = {}  # jeden Buchstaben nur einmal zerlegen
-    text = spec.text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
-    for number, line in enumerate(text.split("\n")):
-        glyphs, absent = shape_line(font, line, kerning=kerning, tracking_units=tracking)
-        missing += [c for c in absent if c not in missing]
-        baseline = bold - number * pitch
-        words: dict[int, list[Contour]] = {}
+    def __init__(self, spec: TextSpec, font: LoadedFont, cap: float, segment_mm: float, kerning: bool):
+        self.font, self.cap, self.segment_mm, self.kerning = font, cap, segment_mm, kerning
+        # Künstlich fett macht das H oben und unten dicker. Das wird vorher abgezogen.
+        self.bold = outlines.BOLD_OFFSET * cap if spec.synthetic_bold else 0.0
+        self.scale = (cap - 2 * self.bold) / font.cap_height_units
+        self.pitch = cap / font.cap_height_units * font.line_height_units * spec.line_spacing_pct / 100
+        self.shear = outlines.ITALIC_SHEAR if spec.synthetic_italic else 0.0
+        self.tracking = spec.tracking_pct / 100 * cap / self.scale
+        self.missing: list[str] = []
+        self._shapes: dict[str, list[Contour]] = {}  # jeden Buchstaben nur einmal zerlegen
+
+    def line(self, text: str) -> list[_Glyph]:
+        """Eine Zeile, noch ohne künstlich fett (siehe embolden)."""
+        shaped, absent = shape_line(self.font, text, kerning=self.kerning, tracking_units=self.tracking)
+        self.missing += [c for c in absent if c not in self.missing]
+        glyphs = []
         extra = 0.0  # zusätzlicher Vorschub durch künstlich fett
-        for g in glyphs:
-            if g.name not in shapes:
-                shapes[g.name] = outlines.glyph_contours(
-                    font, g.name, scale, shear=shear, segment_mm=segment_mm
+        pivot = 0.0
+        for g in shaped:
+            if g.name not in self._shapes:
+                self._shapes[g.name] = outlines.glyph_contours(
+                    self.font, g.name, self.scale, shear=self.shear, segment_mm=self.segment_mm
                 )
-            dx, dy = g.x * scale + extra, baseline + g.y * scale
-            contours = [[(x + dx, y + dy) for x, y in c] for c in shapes[g.name]]
-            if g.advance:
-                extra += 2 * bold
+            dx, dy = g.x * self.scale + extra, g.y * self.scale + self.bold
+            if g.advance:  # Akzente ohne eigenen Vorschub drehen sich mit dem Grundzeichen
+                pivot = dx + g.advance * self.scale / 2
+                extra += 2 * self.bold
+            contours = [[(x + dx, y + dy) for x, y in c] for c in self._shapes[g.name]]
             if contours:
-                word = len(line[: g.cluster + 1].split())
-                words.setdefault(word, []).extend(contours)
+                glyphs.append(_Glyph(len(text[: g.cluster + 1].split()), pivot, contours))
+        return glyphs
+
+    def words(self, glyphs: list[_Glyph]) -> list[list[Contour]]:
+        """Konturen je Wort, bei künstlich fett schon verstärkt."""
+        words: dict[int, list[Contour]] = {}
+        for g in glyphs:
+            words.setdefault(g.word, []).extend(g.contours)
         row = [words[k] for k in sorted(words)]
-        if bold:
-            row = [geometry.offset(geometry.union(w), bold) for w in row]
+        if self.bold:
+            row = [geometry.offset(geometry.union(w), self.bold) for w in row]
+        return row
+
+
+def _split_lines(text: str) -> list[str]:
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
+
+
+def _set_straight(spec: TextSpec, setter: _Setter) -> _Block:
+    rows: list[list[list[Contour]]] = []
+    for number, text in enumerate(_split_lines(spec.text)):
+        row = setter.words(setter.line(text))
         ink = geometry.bounds([c for w in row for c in w])
         if ink is None:
             rows.append([])
             continue
         # Ausrichtung an der sichtbaren Kante
-        shift = {"left": -ink[0], "center": -(ink[0] + ink[2]) / 2, "right": -ink[2]}[spec.align]
-        rows.append([[[(x + shift, y) for x, y in c] for c in w] for w in row])
+        dx = {"left": -ink[0], "center": -(ink[0] + ink[2]) / 2, "right": -ink[2]}[spec.align]
+        dy = -number * setter.pitch
+        rows.append([[[(x + dx, y + dy) for x, y in c] for c in w] for w in row])
+    return _Block(geometry.union([c for row in rows for w in row for c in w]), rows, setter.missing)
 
-    return _Block(geometry.union([c for row in rows for w in row for c in w]), rows, missing)
+
+def _set_round(spec: TextSpec, setter: _Setter) -> _Block:
+    """Bogen und Stempel. Jede Zeile sitzt mit ihrer sichtbaren Mitte auf der Textmitte."""
+    a = spec.arrangement
+    cap, pitch = setter.cap, setter.pitch
+    lines: list[tuple[str, geometry.CirclePath, int]] = []  # Text, Grundlinie, Ringband
+    if isinstance(a, ArcArrangement):
+        inside = a.side == "inside"
+        for i, text in enumerate(_split_lines(spec.text)):
+            radius = (
+                a.radius_mm - a.offset_mm + i * pitch if inside else a.radius_mm + a.offset_mm - i * pitch
+            )
+            lines.append((text, geometry.CirclePath(radius, a.angle_deg, inside), i))
+    else:
+        base = a.radius_mm + a.offset_mm
+        for i, text in enumerate(_split_lines(spec.text)):
+            lines.append((text, geometry.CirclePath(base - i * pitch), i))
+        # Der untere Text füllt dieselben Bänder: Seine Grundlinie liegt am Außenrand,
+        # seine letzte Zeile ganz außen.
+        bottom = _split_lines(a.bottom_text)
+        for i, text in enumerate(bottom):
+            band = len(bottom) - 1 - i
+            lines.append((text, geometry.CirclePath(base + cap - band * pitch, 180, inside=True), band))
+
+    contours: list[Contour] = []
+    warnings: list[str] = []
+    half_angles: dict[bool, dict[int, float]] = {False: {}, True: {}}
+    for text, path, band in lines:
+        glyphs = setter.line(text)
+        ink = geometry.bounds([c for g in glyphs for c in g.contours])
+        if ink is None:
+            continue
+        # innen zeigen die Buchstaben zum Mittelpunkt und brauchen dort Platz
+        if path.radius <= (cap if path.inside else 0):
+            warnings.append(f"Der Radius ist zu klein für „{text.strip()}“, die Zeile entfällt.")
+            continue
+        width = ink[2] - ink[0] + 2 * setter.bold
+        if width > path.length:
+            warnings.append(
+                f"„{text.strip()}“ ist länger als der Kreis ({_num(width)} von {_num(path.length)} mm)."
+            )
+        half_angles[path.inside][band] = width / 2 / path.radius
+        middle = (ink[0] + ink[2]) / 2
+        for g in glyphs:
+            g.contours = geometry.bend(g.contours, g.pivot, g.pivot - middle, path)
+        contours += [c for w in setter.words(glyphs) for c in w]
+
+    gap = None
+    if isinstance(a, StampArrangement):
+        top, bottom = half_angles[False], half_angles[True]
+        gaps = [
+            (math.pi - top[b] - bottom[b]) * (base - b * pitch + cap / 2) for b in top.keys() & bottom.keys()
+        ]
+        if gaps:
+            gap = min(gaps)
+            if gap <= 0:
+                warnings.append("Oberer und unterer Text überlappen sich.")
+            elif gap < a.min_gap_mm:
+                warnings.append(
+                    f"Zwischen oberem und unterem Text sind nur {_num(gap)} mm Platz "
+                    f"(gewünscht: {_num(a.min_gap_mm)} mm)."
+                )
+    return _Block(geometry.union(contours), [], setter.missing, warnings, gap)
 
 
 def _weed_lines(spec: TextSpec, block: _Block, box) -> tuple[list[Contour], int]:
     """Waagerechte Linien zwischen Zeilen, senkrechte zwischen Wörtern."""
-    if not (spec.weed_lines_rows or spec.weed_lines_words):
-        return [], 0
+    if not block.rows or not (spec.weed_lines_rows or spec.weed_lines_words):
+        return [], 0  # auf dem Kreis gibt es keine Entgitterlinien
     left, bottom, right, top = box
     rows = [r for r in block.rows if r]
     extents = [geometry.bounds([c for w in row for c in w]) for row in rows]
