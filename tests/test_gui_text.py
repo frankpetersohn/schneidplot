@@ -1,6 +1,9 @@
 """GUI-Tests für Textfelder und Projekte."""
 
+import gc
 import json
+import threading
+import time
 from dataclasses import replace
 
 import pytest
@@ -10,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from schneidplot import plotcore
 from schneidplot.gui.font_dialog import FontDialog, FontModel
+from schneidplot.text.fonts import FontIndex
 from schneidplot.text.spec import ArcArrangement, FontRef, StampArrangement
 
 SQUARE = [([(0, 0), (10, 0), (10, 20), (0, 20), (0, 0)], True)]
@@ -269,6 +273,28 @@ def test_broken_project_keeps_current(window, dialogs, tmp_path):
 
 
 # --- Schriftdialog -------------------------------------------------------- #
+
+
+def test_no_garbage_collection_during_font_scan(window, monkeypatch):
+    """Im Schrift-Thread würde der Garbage Collector Qt-Objekte zerstören (Absturz)."""
+    window.fonts()
+    assert gc.isenabled()
+    seen = []
+    scan = FontIndex.scan
+
+    def watched(index):
+        seen.append((gc.isenabled(), threading.current_thread() is threading.main_thread()))
+        scan(index)
+
+    monkeypatch.setattr(FontIndex, "scan", watched)
+    window._start_font_scan()
+    # beendet sich von selbst, auch ohne dass jemand fonts() aufruft
+    deadline = time.monotonic() + 20
+    while window._font_thread is not None and time.monotonic() < deadline:
+        QTest.qWait(20)
+    assert window._font_thread is None
+    assert seen == [(False, False)]
+    assert gc.isenabled()
 
 
 def test_font_model(window):

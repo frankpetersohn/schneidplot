@@ -11,7 +11,7 @@ from PySide6.QtWidgets import QGraphicsItem
 from schneidplot import plotcore
 from schneidplot.gui.items import PlotItem, to_path
 from schneidplot.text.layout import TextLayout, layout_text
-from schneidplot.text.spec import StampArrangement, StraightArrangement, TextSpec
+from schneidplot.text.spec import ArcArrangement, StampArrangement, TextSpec
 
 if TYPE_CHECKING:
     from schneidplot.app import MainWindow
@@ -39,7 +39,7 @@ class TextItem(PlotItem):
 
     def is_round(self) -> bool:
         """Text auf einem Kreis, der Ausrichtungspunkt ist dann der Mittelpunkt."""
-        return not isinstance(self.spec.arrangement, StraightArrangement)
+        return isinstance(self.spec.arrangement, ArcArrangement | StampArrangement)
 
     # --- Inhalt ----------------------------------------------------------- #
 
@@ -107,6 +107,16 @@ class TextItem(PlotItem):
     def anchor_scene(self) -> QPointF:
         return self.mapToScene(QPointF(*self.layout.anchor))
 
+    def text_to_scene(self, x: float, y: float) -> QPointF:
+        """Textkoordinaten (rechts, oben, ab Ausrichtungspunkt) -> Scene."""
+        ax, ay = self.layout.anchor
+        return self.mapToScene(QPointF(ax + y, ay - x))
+
+    def scene_to_text(self, p: QPointF) -> tuple[float, float]:
+        ax, ay = self.layout.anchor
+        q = self.mapFromScene(p)
+        return ay - q.y(), q.x() - ax
+
     def place_anchor(self, point: QPointF) -> None:
         """Verschiebt das Feld so, dass der Ausrichtungspunkt auf 'point' liegt."""
         p = self.pos() + point - self.anchor_scene()
@@ -134,10 +144,7 @@ class TextItem(PlotItem):
         return QRectF(self.layout.anchor[0] - s, self.layout.anchor[1] - s, 2 * s, 2 * s)
 
     def boundingRect(self) -> QRectF:
-        r = super().boundingRect()
-        if self.is_round():
-            r = r.united(self._guide_path.boundingRect())
-        return r
+        return super().boundingRect().united(self._guide_path.boundingRect())
 
     def shape(self) -> QPainterPath:
         p = super().shape()
@@ -170,14 +177,16 @@ class TextItem(PlotItem):
             painter.setPen(pen)
             painter.drawRect(rect)
             painter.restore()
+        if self.layout.guides and not self.layout.cut_guides:  # sonst gehört sie zu den Konturen
+            painter.save()
+            pen = QPen(COL_GUIDE, 1, Qt.DashLine)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(self._guide_path)
+            painter.restore()
         if self.is_round():
             painter.save()
-            if not self.layout.cut_guides:  # sonst gehört die Leitlinie zu den Konturen
-                pen = QPen(COL_GUIDE, 1, Qt.DashLine)
-                pen.setCosmetic(True)
-                painter.setPen(pen)
-                painter.setBrush(Qt.NoBrush)
-                painter.drawPath(self._guide_path)
             pen = QPen(COL_GUIDE, 1.5)
             pen.setCosmetic(True)
             painter.setPen(pen)

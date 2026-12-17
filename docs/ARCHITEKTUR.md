@@ -33,6 +33,7 @@
 | `fonts.py` | Schriftindex mit Cache (`%LOCALAPPDATA%\SchneidPlot\fonts.json`), geladene Schriften, gemessene Versalhöhe |
 | `shaping.py` | HarfBuzz: Zeichen → Glyphen mit Kerning, Ligaturen und Laufweite |
 | `outlines.py` | Glyphen-Umrisse, Kurven in Linienstücke (höchstens `segment_mm` lang und 0,02 mm neben der Kurve) |
+| `curves.py` | Bézierkurven: Bogenlänge, Tangente, Parallele (`SampledPath`), Knoten bearbeiten |
 | `geometry.py` | pyclipper: verschmelzen, Offset, Prüfung auf dünne Striche. `CirclePath` und `bend()` setzen Glyphen auf einen Kreis. |
 | `layout.py` | `layout_text()`: Zeilen setzen, ausrichten, einpassen, Entgitterlinien, Warnungen, Drehung in Plotterachsen |
 
@@ -70,3 +71,7 @@ Dabei ist `s` die Zoomstufe in px/mm. Deshalb sind in der Oberfläche einige Din
 ## Einstellungen
 
 QSettings unter `SchneidPlot/SchneidPlot` (Windows: Registry, HKCU\Software\SchneidPlot). Gespeichert werden Material, Raster, Schneid-Optionen, Schrittweite, der zuletzt gewählte Drucker, zuletzt geöffnete Projekte, Warngrenzen und eigener Schriftordner für Texte sowie Schriftfavoriten.
+
+## Threads und Garbage Collector
+
+Pythons Garbage Collector läuft in dem Thread, der ihn gerade auslöst. In einem Hintergrund-Thread zerstört er dabei auch Qt-Objekte, und das Programm stürzt ab. Deshalb pausiert er, solange `MainWindow._start_font_scan()` die Schriften einliest. Weitere Python-Threads brauchen dieselbe Vorsicht.

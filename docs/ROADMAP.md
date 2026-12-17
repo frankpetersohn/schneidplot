@@ -23,7 +23,6 @@ Jeder Punkt eignet sich als GitHub-Issue. Viele davon taugen auch als Arbeitspak
 
 ## Bedienung
 
-- [ ] Text auf freier Bézierkurve (Phase 3, siehe [Spec](specs/textfunktion.md))
 - [ ] Text entlang eines SVG-Pfads (Phase 4)
 - [ ] Hilfe-Seite in der Anwendung
 

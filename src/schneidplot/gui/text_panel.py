@@ -19,15 +19,28 @@ from PySide6.QtWidgets import (
 
 from schneidplot.gui.font_dialog import FontDialog
 from schneidplot.gui.widgets import spin
-from schneidplot.text.spec import ArcArrangement, Arrangement, FontRef, StampArrangement, StraightArrangement
+from schneidplot.text import curves
+from schneidplot.text.spec import (
+    ArcArrangement,
+    Arrangement,
+    BezierArrangement,
+    FontRef,
+    StampArrangement,
+    StraightArrangement,
+)
 
 if TYPE_CHECKING:
     from schneidplot.app import MainWindow
     from schneidplot.gui.text_item import TextItem
 
 DEBOUNCE_MS = 150
-ARRANGEMENT_LABELS = (("Gerade", "straight"), ("Bogen", "arc"), ("Stempel", "stamp"))
+ARRANGEMENT_LABELS = (("Gerade", "straight"), ("Bogen", "arc"), ("Stempel", "stamp"), ("Kurve", "bezier"))
 SIDE_LABELS = (("Außen (oben lesbar)", "outside"), ("Innen (unten lesbar)", "inside"))
+CURVE_SIDE_LABELS = (("Über der Kurve", "left"), ("Andere Seite", "right"))
+CURVE_HELP = (
+    "Knoten und Anfasser ziehen. Doppelklick auf die Kurve fügt einen Knoten ein, Entf löscht ihn. "
+    "Alt+Ziehen am Anfasser macht eine Ecke, Alt+Ziehen am Knoten rundet ihn wieder."
+)
 ALIGN_LABELS = (("Links", "left"), ("Zentriert", "center"), ("Rechts", "right"))
 
 
@@ -99,7 +112,23 @@ class TextPanel(QGroupBox):
         self.min_gap.setToolTip("Warnen, wenn oberer und unterer Text sich näher kommen")
         self.gap_result = QLabel()
         self.cut_guide = QCheckBox("Leitlinie mitschneiden")
+        self.curve_side = QComboBox()
+        for label, value in CURVE_SIDE_LABELS:
+            self.curve_side.addItem(label, value)
+        self.curve_side.setToolTip("Auf der anderen Seite läuft der Text in Gegenrichtung")
+        self.start = spin(-5000, 5000, 0)
+        self.start.setToolTip("Verschiebt den Text entlang der Kurve")
+        self.draw_btn = QPushButton("Kurve neu zeichnen")
+        self.draw_btn.clicked.connect(self._draw_curve)
+        self.curve_help = QLabel(CURVE_HELP)
+        self.curve_help.setWordWrap(True)
+        self.curve_help.setStyleSheet("color:#666;")
+        self._curve: tuple = ()  # Kurve merken, falls man die Anordnung nur kurz wechselt
         f.addRow("Anordnung:", self.arrangement)
+        f.addRow(self.draw_btn)
+        f.addRow(self.curve_help)
+        f.addRow("Seite:", self.curve_side)
+        f.addRow("Startversatz:", self.start)
         f.addRow("Unten:", self.bottom_text)
         f.addRow("Radius:", self.radius)
         f.addRow("Seite:", self.side)
@@ -157,7 +186,8 @@ class TextPanel(QGroupBox):
         self.bottom_text.textChanged.connect(self._changed)
         self.arrangement.currentIndexChanged.connect(self._changed)
         self.cut_guide.toggled.connect(self._changed)
-        for s in (self.radius, self.angle, self.offset, self.min_gap):
+        self.curve_side.currentIndexChanged.connect(self._changed)
+        for s in (self.radius, self.angle, self.offset, self.min_gap, self.start):
             s.valueChanged.connect(self._changed)
         self.style.currentIndexChanged.connect(self._changed)
         self.align.currentIndexChanged.connect(self._changed)
@@ -175,16 +205,25 @@ class TextPanel(QGroupBox):
         if item is not self.item:
             self.flush()
             # Werte des vorigen Felds nicht übernehmen, wenn man die Anordnung wechselt
-            self._load_round(ArcArrangement())
-            self._load_round(StampArrangement())
+            for a in (ArcArrangement(), StampArrangement(), BezierArrangement(curves.default_curve(1))):
+                self._load_arrangement(a)
+            self._curve = ()
         self.item = item
         if item is not None:
             self.load()
 
-    def _load_round(self, a: ArcArrangement | StampArrangement) -> None:
+    def _load_arrangement(self, a: Arrangement) -> None:
+        if isinstance(a, StraightArrangement):
+            return  # die übrigen Werte stehen lassen, falls man zurückwechselt
         loading, self._loading = self._loading, True
-        self.radius.setValue(a.radius_mm)
         self.offset.setValue(a.offset_mm)
+        if isinstance(a, BezierArrangement):
+            self._curve = a.nodes
+            self.curve_side.setCurrentIndex(self.curve_side.findData(a.side))
+            self.start.setValue(a.start_mm)
+            self._loading = loading
+            return
+        self.radius.setValue(a.radius_mm)
         if isinstance(a, ArcArrangement):
             self.side.setCurrentIndex(self.side.findData(a.side))
             self.angle.setValue(a.angle_deg)
@@ -210,7 +249,23 @@ class TextPanel(QGroupBox):
                 bottom_text=self.bottom_text.toPlainText(),
                 min_gap_mm=self.min_gap.value(),
             )
+        if kind == "bezier":
+            current = self.item.spec.arrangement
+            if isinstance(current, BezierArrangement):
+                self._curve = current.nodes
+            elif not self._curve:
+                self._curve = curves.default_curve(round(max(50.0, 1.1 * self.item.size_mm()[1])))
+            return BezierArrangement(
+                self._curve,
+                side=self.curve_side.currentData(),
+                start_mm=self.start.value(),
+                offset_mm=self.offset.value(),
+            )
         return StraightArrangement()
+
+    def _draw_curve(self) -> None:
+        if self.item is not None:
+            self.window_.start_curve_drawing(self.item)
 
     def _side_changed(self) -> None:
         """Außen steht Text meist oben, innen unten. Eigene Winkel bleiben stehen."""
@@ -249,8 +304,7 @@ class TextPanel(QGroupBox):
         if spec.fit_width_mm is not None:
             self.fit_width.setValue(spec.fit_width_mm)
         self.arrangement.setCurrentIndex(self.arrangement.findData(spec.arrangement.type))
-        if self.item.is_round():
-            self._load_round(spec.arrangement)
+        self._load_arrangement(spec.arrangement)
         self.cut_guide.setChecked(spec.cut_guide)
         self.align.setCurrentIndex(self.align.findData(spec.align))
         self.line_spacing.setValue(spec.line_spacing_pct)
@@ -276,10 +330,15 @@ class TextPanel(QGroupBox):
         kind = item.spec.arrangement.type
         straight = kind == "straight"
         show = self._form.setRowVisible
-        for w in (self.fit, self.align, self.rows, self.words):
+        curve = kind == "bezier"
+        for w in (self.fit, self.rows, self.words):
             show(w, straight)
-        for w in (self.radius, self.offset, self.cut_guide):
+        show(self.align, straight or curve)
+        show(self.radius, item.is_round())
+        for w in (self.offset, self.cut_guide):
             show(w, not straight)
+        for w in (self.draw_btn, self.curve_help, self.curve_side, self.start):
+            show(w, curve)
         for w in (self.side, self.angle):
             show(w, kind == "arc")
         for w in (self.bottom_text, self.min_gap):
@@ -287,8 +346,8 @@ class TextPanel(QGroupBox):
         show(self.gap_result, item.layout.gap_mm is not None)
         if item.layout.gap_mm is not None:
             self.gap_result.setText(f"{item.layout.gap_mm:.1f} mm".replace(".", ","))
-        self._form.labelForField(self.pos_x).setText("X (↑):" if straight else "Mitte X (↑):")
-        self._form.labelForField(self.pos_y).setText("Y (←):" if straight else "Mitte Y (←):")
+        self._form.labelForField(self.pos_x).setText("Mitte X (↑):" if item.is_round() else "X (↑):")
+        self._form.labelForField(self.pos_y).setText("Mitte Y (←):" if item.is_round() else "Y (←):")
         fitted = straight and self.fit.isChecked()
         self._form.setRowVisible(self.cap, not fitted)
         self._form.setRowVisible(self.fit_width, fitted)

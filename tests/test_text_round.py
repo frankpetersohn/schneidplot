@@ -73,9 +73,10 @@ def test_letters_stand_on_radius(layout, offset):
     assert high == pytest.approx(50 - offset, abs=0.4)
 
 
-def test_glyph_centers_on_circle(layout):
+@pytest.mark.parametrize("tracking", [0, 100, -10])
+def test_glyph_centers_on_circle(layout, tracking):
     """Mitte jedes I (Rechteck) liegt auf Radius + halbe Versalhöhe, in gleichen Winkelabständen."""
-    r = layout("IIIII", ArcArrangement(radius_mm=40))
+    r = layout("IIIII", ArcArrangement(radius_mm=40), tracking_pct=tracking)
     centers = []
     for pts, _ in r.polylines:
         corners = {p for p in pts}

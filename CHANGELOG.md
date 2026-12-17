@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Text direkt setzen:** alle installierten Schriften und ein eigener Schriftordner, Versalhöhe in mm, mehrzeilig, Ausrichtung, Zeilenabstand, Laufweite, Einpassen auf eine Breite, künstlich fett und kursiv
+- **Text auf freier Bézierkurve**, mit Knoten und Anfassern auf der Arbeitsfläche
 - **Text auf Kreisbogen und als Stempel**, Leitlinie wahlweise mitschneiden
 - Überlappende Buchstaben werden zu einer Kontur verschmolzen
 - Schriftauswahl mit Vorschau, Suche und Favoriten
