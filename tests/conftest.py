@@ -17,3 +17,47 @@ def font_index(tmp_path_factory):
     index = FontIndex([FONTS], tmp_path_factory.mktemp("cache") / "fonts.json")
     index.scan()
     return index
+
+
+class Dialogs:
+    """Ersetzt QMessageBox: merkt sich die Texte, beantwortet Fragen mit 'answer'."""
+
+    def __init__(self):
+        from PySide6.QtWidgets import QMessageBox
+
+        self.texts = []
+        self.answer = QMessageBox.Yes
+
+    def show(self, parent, title, text, *args, **kwargs):
+        self.texts.append(text)
+        return self.answer
+
+
+@pytest.fixture
+def dialogs(monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+
+    d = Dialogs()
+    for name in ("information", "warning", "critical", "question"):
+        monkeypatch.setattr(QMessageBox, name, d.show)
+    return d
+
+
+@pytest.fixture
+def window(tmp_path, monkeypatch, dialogs):
+    """Hauptfenster mit eigenen Einstellungen, ohne echte Drucker."""
+    from PySide6.QtCore import QSettings
+    from PySide6.QtWidgets import QApplication
+
+    from schneidplot import app, plotcore
+
+    qapp = QApplication.instance() or QApplication([])
+    ini = str(tmp_path / "settings.ini")
+    monkeypatch.setattr(app, "QSettings", lambda *a: QSettings(ini, QSettings.IniFormat))
+    monkeypatch.setattr(plotcore, "list_printers", lambda: [])
+    w = app.MainWindow()
+    w.show()
+    yield w
+    w.close()
+    w.deleteLater()
+    qapp.processEvents()
