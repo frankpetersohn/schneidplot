@@ -72,6 +72,17 @@ def test_anchor_stays_while_typing(window, text):
     assert text.rect_mm().bottom() == pytest.approx(300, abs=0.01)
 
 
+def test_leading_spaces_move_text_right(window, text):
+    type_text(window, "Raum")
+    left = text.rect_mm().bottom()
+    type_text(window, "    Raum")
+    assert text.rect_mm().bottom() < left - 5  # rechts = kleineres Y
+    p = text.anchor_scene()
+    assert (p.x(), p.y()) == pytest.approx((100, 300), abs=0.001)
+    type_text(window, "Raum")
+    assert text.rect_mm().bottom() == pytest.approx(left, abs=0.001)
+
+
 def test_anchor_stays_with_snap_and_rotation(window, text):
     window.snap.setChecked(True)
     window.rotate_selected()

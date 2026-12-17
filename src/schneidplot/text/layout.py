@@ -235,6 +235,18 @@ class _Setter:
                 glyphs.append(_Glyph(len(text[: g.cluster + 1].split()), pivot, contours))
         return glyphs
 
+    def margins(self, text: str) -> tuple[float, float]:
+        """Breite der Leerzeichen am Anfang und am Ende der Zeile in mm."""
+        begin, end = len(text) - len(text.lstrip()), len(text.rstrip())
+        shaped, _ = shape_line(self.font, text, kerning=self.kerning, tracking_units=self.tracking)
+        spaces = [(g.cluster, g.advance * self.scale + 2 * self.bold) for g in shaped if g.advance]
+        return sum(w for c, w in spaces if c < begin), sum(w for c, w in spaces if c >= end)
+
+    def indent(self, text: str, align: str) -> float:
+        """So weit rücken Leerzeichen am Zeilenrand die sichtbaren Buchstaben nach rechts."""
+        before, after = self.margins(text)
+        return {"left": before, "center": (before - after) / 2, "right": -after}[align]
+
     def words(self, glyphs: list[_Glyph]) -> list[list[Contour]]:
         """Konturen je Wort, bei künstlich fett schon verstärkt."""
         words: dict[int, list[Contour]] = {}
@@ -279,15 +291,17 @@ def _set_straight(spec: TextSpec, setter: _Setter) -> _Block:
         if ink is None:
             rows.append([])
             continue
-        # Ausrichtung an der sichtbaren Kante
+        # Ausrichtung an der sichtbaren Kante, Leerzeichen am Rand rücken ein
         dx = {"left": -ink[0], "center": -(ink[0] + ink[2]) / 2, "right": -ink[2]}[spec.align]
+        dx += setter.indent(text, spec.align)
         dy = -number * setter.pitch
         rows.append([[[(x + dx, y + dy) for x, y in c] for c in w] for w in row])
     return _Block(geometry.union([c for row in rows for w in row for c in w]), rows, setter.missing)
 
 
 def _set_round(spec: TextSpec, setter: _Setter) -> _Block:
-    """Bogen und Stempel. Jede Zeile sitzt mit ihrer sichtbaren Mitte auf der Textmitte."""
+    """Bogen und Stempel. Jede Zeile sitzt mit ihrer sichtbaren Mitte auf der Textmitte,
+    Leerzeichen am Rand verschieben sie."""
     a = spec.arrangement
     cap, pitch = setter.cap, setter.pitch
     lines: list[tuple[str, geometry.CirclePath, int]] = []  # Text, Grundlinie, Ringband
@@ -311,7 +325,8 @@ def _set_round(spec: TextSpec, setter: _Setter) -> _Block:
 
     contours: list[Contour] = []
     warnings: list[str] = []
-    half_angles: dict[bool, dict[int, float]] = {False: {}, True: {}}
+    # je Ringband: halber Winkel des Texts und seine Verschiebung in Leserichtung
+    spans: dict[bool, dict[int, tuple[float, float]]] = {False: {}, True: {}}
     for text, path, band in lines:
         glyphs = setter.line(text)
         ink = geometry.bounds([c for g in glyphs for c in g.contours])
@@ -326,19 +341,23 @@ def _set_round(spec: TextSpec, setter: _Setter) -> _Block:
             warnings.append(
                 f"„{text.strip()}“ ist länger als der Kreis ({_num(width)} von {_num(path.length)} mm)."
             )
-        half_angles[path.inside][band] = width / 2 / path.radius
+        indent = setter.indent(text, "center")
+        spans[path.inside][band] = width / 2 / path.radius, indent / path.radius
         middle = (ink[0] + ink[2]) / 2
-        bent, overlap = _bend_line(setter, glyphs, -middle, path)
+        bent, overlap = _bend_line(setter, glyphs, indent - middle, path)
         contours += bent
         if overlap and width <= path.length:
             warnings.append(_overlap_warning(text))
 
     gap = None
     if isinstance(a, StampArrangement):
-        top, bottom = half_angles[False], half_angles[True]
-        gaps = [
-            (math.pi - top[b] - bottom[b]) * (base - b * pitch + cap / 2) for b in top.keys() & bottom.keys()
-        ]
+        top, bottom = spans[False], spans[True]
+        gaps = []
+        for b in top.keys() & bottom.keys():
+            (half_top, shift_top), (half_bottom, shift_bottom) = top[b], bottom[b]
+            # Nach rechts gerückte Texte nähern sich rechts an, links entfernen sie sich.
+            angle = math.pi - half_top - half_bottom - abs(shift_top + shift_bottom)
+            gaps.append(angle * (base - b * pitch + cap / 2))
         if gaps:
             gap = min(gaps)
             if gap <= 0:
@@ -379,6 +398,7 @@ def _set_curve(spec: TextSpec, setter: _Setter) -> _Block:
             start = begin - {"left": 0.0, "center": width / 2, "right": width}[spec.align]
         else:
             start = a.start_mm + {"left": 0.0, "center": free / 2, "right": free}[spec.align]
+        start += setter.indent(text, spec.align)
         if free < -0.01:
             warnings.append(
                 f"„{text.strip()}“ ist länger als {name} ({_num(width)} von {_num(line.length)} mm)."
