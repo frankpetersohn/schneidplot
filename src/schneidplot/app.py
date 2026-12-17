@@ -17,7 +17,7 @@ import os
 import sys
 
 from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPainter, QPen, QTransform
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
@@ -25,8 +25,6 @@ from PySide6.QtWidgets import (
     QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
-    QGraphicsItem,
-    QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsView,
     QGridLayout,
@@ -44,126 +42,15 @@ from PySide6.QtWidgets import (
 )
 
 from schneidplot import __version__, plotcore
+from schneidplot.gui.items import COL_WEED, JobItem, PlotItem
 
 APP_NAME = "SchneidPlot"
 SAVE_TO_FILE = "– Als HPGL-Datei speichern –"
 
-COL_ITEM = QColor(20, 90, 200)
-COL_SELECTED = QColor(230, 110, 0)
-COL_OUTSIDE = QColor(210, 30, 30)
 COL_MATERIAL = QColor(255, 255, 255)
 COL_BG = QColor(225, 228, 232)
 COL_GRID_MINOR = QColor(0, 0, 0, 22)
 COL_GRID_MAJOR = QColor(0, 0, 0, 55)
-
-
-# =========================================================================== #
-# Ein geladenes Motiv
-# =========================================================================== #
-
-
-class JobItem(QGraphicsPathItem):
-    """Ein Motiv (SVG/HPGL). Geometrie lokal in mm, linke untere Ecke = (0,0)."""
-
-    def __init__(self, name: str, polylines: list[plotcore.Polyline], window: MainWindow):
-        super().__init__()
-        self.name = name
-        self.polylines = polylines
-        self.window = window
-        self.scale_x = 1.0
-        self.scale_y = 1.0
-        self.rotation_deg = 0
-        self.mirrored = False
-
-        path = QPainterPath()
-        for pts, _closed in polylines:
-            path.moveTo(*pts[0])
-            for p in pts[1:]:
-                path.lineTo(*p)
-        self.setPath(path)
-        _, _, self.w, self.h = plotcore.bbox(polylines)
-
-        self.setFlags(
-            QGraphicsItem.ItemIsMovable
-            | QGraphicsItem.ItemIsSelectable
-            | QGraphicsItem.ItemSendsGeometryChanges
-        )
-        self.setAcceptHoverEvents(True)
-        self.setCursor(Qt.SizeAllCursor)
-        self.apply_transform()
-
-    # --- Geometrie -------------------------------------------------------- #
-
-    def apply_transform(self) -> None:
-        """Skalierung, Spiegelung, Drehung anwenden; linke untere Ecke bleibt bei pos()."""
-        # erst skalieren, dann drehen, dann spiegeln (Spiegelachse = Bildschirm-senkrecht,
-        # d. h. Plotter-Y wird umgedreht -> auf dem Bildschirm links/rechts gespiegelt)
-        t = (
-            QTransform.fromScale(self.scale_x, self.scale_y)
-            * QTransform().rotate(self.rotation_deg)
-            * QTransform.fromScale(1, -1 if self.mirrored else 1)
-        )
-        r = t.mapRect(QRectF(0, 0, self.w, self.h))
-        self.setTransform(t * QTransform.fromTranslate(-r.left(), -r.top()))
-        self.update_pen()
-
-    def rect_mm(self) -> QRectF:
-        """Exakte Ausdehnung in Plotter-Koordinaten (ohne Strichbreite)."""
-        return self.sceneTransform().mapRect(QRectF(0, 0, self.w, self.h))
-
-    def size_mm(self) -> tuple[float, float]:
-        r = self.transform().mapRect(QRectF(0, 0, self.w, self.h))
-        return r.width(), r.height()
-
-    def plot_polylines(self) -> list[plotcore.Polyline]:
-        t = self.sceneTransform()
-        return [([t.map(x, y) for x, y in pts], closed) for pts, closed in self.polylines]
-
-    def is_outside(self) -> bool:
-        return not self.window.material_rect().contains(self.rect_mm().adjusted(0.01, 0.01, -0.01, -0.01))
-
-    # --- Darstellung ------------------------------------------------------ #
-
-    def update_pen(self) -> None:
-        if self.isSelected():
-            col = COL_SELECTED
-        elif self.scene() is not None and self.is_outside():
-            col = COL_OUTSIDE
-        else:
-            col = COL_ITEM
-        pen = QPen(col, 2 if self.isSelected() else 1.4)
-        pen.setCosmetic(True)
-        self.setPen(pen)
-
-    def shape(self) -> QPainterPath:
-        # ganze Fläche anklickbar machen, nicht nur die Linien
-        p = QPainterPath()
-        p.addRect(QRectF(0, 0, self.w, self.h))
-        return p
-
-    def paint(self, painter, option, widget=None):
-        if self.isSelected():
-            painter.save()
-            pen = QPen(COL_SELECTED, 1, Qt.DashLine)
-            pen.setCosmetic(True)
-            painter.setPen(pen)
-            painter.setBrush(QColor(230, 110, 0, 18))
-            painter.drawRect(QRectF(0, 0, self.w, self.h))
-            painter.restore()
-        option.state &= ~option.state.State_Selected  # Qt-Standardrahmen unterdrücken
-        super().paint(painter, option, widget)
-
-    def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionChange and self.window.snap_enabled():
-            g = self.window.snap_step()
-            return QPointF(round(value.x() / g) * g, round(value.y() / g) * g)
-        if change in (QGraphicsItem.ItemPositionHasChanged, QGraphicsItem.ItemSelectedHasChanged):
-            try:
-                self.update_pen()
-                self.window.on_item_changed(self)
-            except RuntimeError:
-                pass  # Fenster wird gerade geschlossen
-        return super().itemChange(change, value)
 
 
 # =========================================================================== #
@@ -246,7 +133,7 @@ class PlotView(QGraphicsView):
         # Vorschau Entgitterrahmen
         frame = self.window.weed_frame_rect()
         if frame is not None:
-            pen = QPen(QColor(0, 150, 70), 1.2, Qt.DashLine)
+            pen = QPen(COL_WEED, 1.2, Qt.DashLine)
             pen.setCosmetic(True)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
@@ -689,11 +576,11 @@ class MainWindow(QMainWindow):
     def step_mm(self) -> float:
         return float(self.step.currentText())
 
-    def jobs(self) -> list[JobItem]:
-        return [i for i in self.scene.items(Qt.AscendingOrder) if isinstance(i, JobItem)]
+    def jobs(self) -> list[PlotItem]:
+        return [i for i in self.scene.items(Qt.AscendingOrder) if isinstance(i, PlotItem)]
 
-    def selected_jobs(self) -> list[JobItem]:
-        return [i for i in self.scene.selectedItems() if isinstance(i, JobItem)]
+    def selected_jobs(self) -> list[PlotItem]:
+        return [i for i in self.scene.selectedItems() if isinstance(i, PlotItem)]
 
     def update_scene_rect(self):
         r = self.material_rect()
@@ -746,14 +633,16 @@ class MainWindow(QMainWindow):
         self.fit_jobs()
 
     def add_job(self, name: str, polylines, place: bool = True) -> JobItem:
-        item = JobItem(name, polylines, self)
+        return self.add_item(JobItem(name, polylines, self), place)
+
+    def add_item(self, item: PlotItem, place: bool = False) -> PlotItem:
         if place:
             # links neben die vorhandenen Motive legen (= +Y)
             top = max((j.rect_mm().bottom() for j in self.jobs()), default=-5.0)
             item.setPos(0, top + 5)
         self.scene.addItem(item)
         item.update_pen()
-        li = QListWidgetItem(name)
+        li = QListWidgetItem(item.name)
         li.setData(Qt.UserRole, item)
         self.job_list.addItem(li)
         self.update_scene_rect()
@@ -785,7 +674,7 @@ class MainWindow(QMainWindow):
             self._remove(item)
         self.update_info()
 
-    def _remove(self, item: JobItem):
+    def _remove(self, item: PlotItem):
         for row in range(self.job_list.count()):
             if self.job_list.item(row).data(Qt.UserRole) is item:
                 self.job_list.takeItem(row)
@@ -816,14 +705,7 @@ class MainWindow(QMainWindow):
     def duplicate_selected(self):
         new = []
         for j in self.selected_jobs():
-            c = self.add_job(j.name, j.polylines, place=False)
-            c.scale_x, c.scale_y, c.rotation_deg, c.mirrored = (
-                j.scale_x,
-                j.scale_y,
-                j.rotation_deg,
-                j.mirrored,
-            )
-            c.apply_transform()
+            c = self.add_item(j.clone())
             _, h = j.size_mm()
             c.setPos(j.pos() + QPointF(0, h + 5))  # links daneben
             new.append(c)
@@ -868,7 +750,7 @@ class MainWindow(QMainWindow):
 
     # --- Panel-Synchronisation ------------------------------------------- #
 
-    def on_item_changed(self, item: JobItem):
+    def on_item_changed(self, item: PlotItem):
         if not self._updating:
             self.update_panel()
             self.update_info()
@@ -1053,6 +935,7 @@ class MainWindow(QMainWindow):
         s.setValue("step", self.step.currentText())
         if self.printer.currentText() != SAVE_TO_FILE:
             s.setValue("printer", self.printer.currentText())
+        self.scene.selectionChanged.disconnect(self.on_selection_changed)
         super().closeEvent(event)
 
 
