@@ -1,5 +1,5 @@
 """
-Freie Kurven als Grundlinie: kubische Bézier-Ketten auswerten und bearbeiten.
+Freie Kurven als Grundlinie: kubische Bézier-Ketten und Linienzüge aus Motiven.
 
 Alle Funktionen sind ohne Qt. Knoten sind unveränderlich, Bearbeitungen liefern eine
 neue Knotenliste. Koordinaten in mm im Textsystem (x nach rechts, y nach oben).
@@ -19,6 +19,8 @@ Nodes = tuple[BezierNode, ...]
 Sample = tuple[float, float, float, float]  # Punkt und Laufrichtung (Einheitsvektor)
 
 SAMPLE_MM = 0.2  # Abstand der Stützstellen für Bogenlänge und Tangente
+CORNER_DEG = 30.0  # ab diesem Knick ist ein Punkt eines Linienzugs eine Ecke, sonst Teil einer Rundung
+BLEND_MM = 1.0  # so weit vor einem Punkt beginnt auf langen Strecken die Drehung
 
 
 # --------------------------------------------------------------------------- #
@@ -70,6 +72,84 @@ def samples(nodes: Sequence[BezierNode]) -> list[Sample]:
     return out
 
 
+def polyline_samples(points: Sequence[tuple[float, float]], closed: bool) -> list[Sample]:
+    """
+    Stützstellen eines Linienzugs. Importierte Rundungen bestehen aus kurzen Strecken, dort
+    wird die Richtung gemittelt, damit die Buchstaben nicht springen. Echte Ecken bleiben.
+    """
+    pts = [p for i, p in enumerate(points) if i == 0 or math.dist(p, points[i - 1]) > 1e-4]
+    if closed and len(pts) > 1 and math.dist(pts[0], pts[-1]) <= 1e-4:
+        pts.pop()
+    if len(pts) < 2:
+        return []
+    ends = pts[1:] + pts[:1] if closed else pts[1:]
+    edges = []
+    for p, q in zip(pts, ends, strict=False):
+        length = math.dist(p, q)
+        edges.append((length, (q[0] - p[0]) / length, (q[1] - p[1]) / length))
+
+    def vertex(p, before, after) -> list[Sample]:
+        """Eine Stützstelle mit mittlerer Richtung, an Ecken zwei."""
+        (_, ax, ay), (_, bx, by) = before, after
+        if ax * bx + ay * by < math.cos(math.radians(CORNER_DEG)):
+            return [(*p, ax, ay), (*p, bx, by)]
+        n = math.hypot(ax + bx, ay + by)
+        return [(*p, (ax + bx) / n, (ay + by) / n)]
+
+    out = vertex(pts[0], edges[-1], edges[0])[-1:] if closed else [(*pts[0], *edges[0][1:])]
+    for i, (p, q, edge) in enumerate(zip(pts, ends, edges, strict=False)):
+        length, dx, dy = edge
+        blend = min(BLEND_MM, length / 2)
+        for s in sorted({blend, length - blend}):
+            out.append((p[0] + s * dx, p[1] + s * dy, dx, dy))
+        if i + 1 < len(edges) or closed:
+            out += vertex(q, edge, edges[(i + 1) % len(edges)])
+        else:
+            out.append((*q, dx, dy))
+    return out
+
+
+def nearest_on_polyline(
+    points: Sequence[tuple[float, float]], closed: bool, x: float, y: float
+) -> tuple[float, float]:
+    """Nächste Stelle eines Linienzugs: (Bogenlänge, Abstand)."""
+    best, best_d, s = 0.0, math.inf, 0.0
+    ends = [*points[1:], points[0]] if closed else points[1:]
+    for (px, py), (qx, qy) in zip(points, ends, strict=False):
+        dx, dy = qx - px, qy - py
+        length = math.hypot(dx, dy)
+        t = 0.0
+        if length > 0:
+            t = min(1.0, max(0.0, ((x - px) * dx + (y - py) * dy) / length**2))
+        d = math.hypot(px + t * dx - x, py + t * dy - y)
+        if d < best_d:
+            best, best_d = s + t * length, d
+        s += length
+    return best, best_d
+
+
+def clockwise(points: Sequence[tuple[float, float]]) -> list[tuple[float, float]]:
+    """Geschlossenen Linienzug im Uhrzeigersinn durchlaufen, dann liegt außen links."""
+    area = sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(points, [*points[1:], points[0]], strict=True))
+    return [points[0], *reversed(points[1:])] if area > 0 else list(points)
+
+
+def crossing(points: Sequence[tuple[float, float]], top: bool) -> float:
+    """Bogenlänge der obersten (untersten) Stelle über der Mitte eines geschlossenen Linienzugs."""
+    xs = [p[0] for p in points]
+    cx = (min(xs) + max(xs)) / 2
+    best, s = None, 0.0
+    for p, q in zip(points, [*points[1:], points[0]], strict=True):
+        length = math.dist(p, q)
+        if p[0] != q[0] and min(p[0], q[0]) <= cx <= max(p[0], q[0]):
+            t = (cx - p[0]) / (q[0] - p[0])
+            y = p[1] + t * (q[1] - p[1])
+            if best is None or (y > best[0]) == top and y != best[0]:
+                best = y, s + t * length
+        s += length
+    return best[1] if best else 0.0
+
+
 def flatten(nodes: Sequence[BezierNode], segment_mm: float = 0.5, tolerance_mm: float = 0.02) -> Contour:
     """Offener Linienzug zum Zeichnen und Schneiden."""
     out: Contour = [(nodes[0].x, nodes[0].y)]
@@ -94,9 +174,14 @@ class SampledPath:
     """
     Grundlinie im Abstand 'offset' zur Leitlinie. Die Bogenlänge wird auf der Grundlinie
     selbst gemessen, damit die Buchstabenabstände auch in Krümmungen stimmen.
+    Geschlossene Pfade laufen über den Anfang hinweg weiter.
     """
 
-    def __init__(self, path: list[Sample], offset: float = 0.0):
+    def __init__(self, path: list[Sample], offset: float = 0.0, closed: bool = False):
+        self.closed = closed
+        self._guide = [0.0]  # Bogenlänge auf der Leitlinie
+        for p, q in zip(path, path[1:], strict=False):
+            self._guide.append(self._guide[-1] + math.dist(p[:2], q[:2]))
         self._samples = [(x - dy * offset, y + dx * offset, dx, dy) for x, y, dx, dy in path]
         self._s = [0.0]
         for p, q in zip(self._samples, self._samples[1:], strict=False):
@@ -106,8 +191,19 @@ class SampledPath:
     def length(self) -> float:
         return self._s[-1]
 
+    def from_guide(self, g: float) -> float:
+        """Bogenlänge auf der Grundlinie zur Bogenlänge 'g' auf der Leitlinie."""
+        total = self._guide[-1]
+        g = g % total if self.closed else min(max(g, 0.0), total)
+        i = min(bisect_right(self._guide, g), len(self._guide) - 1) - 1
+        step = self._guide[i + 1] - self._guide[i]
+        t = (g - self._guide[i]) / step if step else 0.0
+        return self._s[i] + t * (self._s[i + 1] - self._s[i])
+
     def at(self, s: float) -> Sample:
         """Punkt und Richtung. Vor dem Anfang und nach dem Ende geht es gerade weiter."""
+        if self.closed and self.length:
+            s %= self.length
         first, last = self._samples[0], self._samples[-1]
         if s <= 0:
             return first[0] + s * first[2], first[1] + s * first[3], first[2], first[3]

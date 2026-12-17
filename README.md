@@ -60,7 +60,8 @@ python -m schneidplot
 - **Entgitterlinien** entfallen mit einer Warnung, wenn sie einem Buchstaben näher als 0,5 mm kämen.
 - **Kreis und Stempel:** Unter **Anordnung** „Bogen“ oder „Stempel“ wählen. Der Bogen steht außen oder innen auf dem Kreis, der Stempel hat oben und unten je einen Text. Am Kreuz in der Mitte lässt sich das Feld verschieben.
 - **Kurve:** Anordnung „Kurve“ setzt den Text auf eine freie Bézierkurve. Knoten und Anfasser lassen sich ziehen, ein Doppelklick fügt einen Knoten ein, Entf löscht ihn. **Kurve neu zeichnen**: klicken für Knoten, ziehen für Rundungen, Enter zum Beenden.
-- **Leitlinie:** Der gestrichelte Kreis oder die Kurve wird nur mitgeschnitten, wenn man es im Panel einschaltet.
+- **Pfad aus einem Motiv:** Rechtsklick auf ein Motiv › **Als Textpfad verwenden**. Bei mehreren Konturen gilt die markierte. Sie verlässt das Motiv und wird zur Leitlinie. Auf geschlossenen Konturen verschiebt der blaue Punkt den Text.
+- **Leitlinie:** Der gestrichelte Kreis, die Kurve oder der Pfad wird nur mitgeschnitten, wenn man es im Panel einschaltet.
 - **Mehrere Textfelder:** Für jedes Feld erneut **T** drücken und klicken, oder ein Feld mit Strg+D duplizieren.
 - **Spiegelschrift** ist in der Ansicht deutlich markiert, und vor dem Plotten fragt SchneidPlot nach.
 - **Warngrenzen** und ein **eigener Schriftordner** stehen unter *Datei › Einstellungen für Texte*.

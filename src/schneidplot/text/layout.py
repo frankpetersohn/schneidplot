@@ -20,11 +20,13 @@ from schneidplot.text.shaping import shape_line
 from schneidplot.text.spec import (
     ArcArrangement,
     BezierArrangement,
+    PathArrangement,
     StampArrangement,
     StraightArrangement,
     TextSpec,
 )
 
+MAX_OVERLAP = 0.1  # erlaubte Überlappung auf Kurven, Anteil am Quadrat der Versalhöhe
 WEED_CLEARANCE_MM = 0.5  # Mindestabstand von Entgitter- und Leitlinien zu den Buchstaben
 
 # Geladene Schriften werden geteilt und sind nicht threadsicher
@@ -96,7 +98,7 @@ def layout_text(
         straight = isinstance(spec.arrangement, StraightArrangement)
         if straight:
             set_block = _set_straight
-        elif isinstance(spec.arrangement, BezierArrangement):
+        elif isinstance(spec.arrangement, BezierArrangement | PathArrangement):
             set_block = _set_curve
         else:
             set_block = _set_round
@@ -110,9 +112,13 @@ def layout_text(
                 block = set_block(spec, _Setter(spec, font, cap, segment_mm, kerning))
 
     guide: list[Contour] = []
-    guide_closed = not isinstance(spec.arrangement, BezierArrangement)
-    if not guide_closed:
+    guide_closed = True
+    if isinstance(spec.arrangement, BezierArrangement):
+        guide_closed = False
         guide = [curves.flatten(spec.arrangement.nodes, segment_mm)]
+    elif isinstance(spec.arrangement, PathArrangement):
+        guide_closed = spec.arrangement.closed
+        guide = [list(spec.arrangement.points)]
     elif not straight:
         guide = [geometry.circle(spec.arrangement.radius_mm, segment_mm)]
     warnings = list(block.warnings)
@@ -240,6 +246,27 @@ class _Setter:
         return row
 
 
+def _bend_line(setter: _Setter, glyphs: list[_Glyph], shift: float, path) -> tuple[list[Contour], bool]:
+    """
+    Setzt eine Zeile auf den Pfad. Gibt (Konturen, überlappt) zurück. Beim Biegen ändert sich
+    kein Buchstabe. Wachsen getrennte Teile zusammen oder geht viel Fläche verloren
+    (Schreibschrift), liegen Buchstaben übereinander.
+    """
+    area, parts = geometry.measure(geometry.union([c for w in setter.words(glyphs) for c in w]))
+    for g in glyphs:
+        g.contours = geometry.bend(g.contours, g.pivot, g.pivot + shift, path)
+    contours = [c for w in setter.words(glyphs) for c in w]
+    bent_area, bent_parts = geometry.measure(geometry.union(contours))
+    return contours, bent_parts < parts or area - bent_area > MAX_OVERLAP * setter.cap**2
+
+
+def _overlap_warning(text: str) -> str:
+    return (
+        f"Bei „{text.strip()}“ berühren sich Buchstaben, die Leitlinie ist dort zu eng. "
+        "Text verschieben, kleiner setzen oder die Laufweite erhöhen."
+    )
+
+
 def _split_lines(text: str) -> list[str]:
     return text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ").split("\n")
 
@@ -301,9 +328,10 @@ def _set_round(spec: TextSpec, setter: _Setter) -> _Block:
             )
         half_angles[path.inside][band] = width / 2 / path.radius
         middle = (ink[0] + ink[2]) / 2
-        for g in glyphs:
-            g.contours = geometry.bend(g.contours, g.pivot, g.pivot - middle, path)
-        contours += [c for w in setter.words(glyphs) for c in w]
+        bent, overlap = _bend_line(setter, glyphs, -middle, path)
+        contours += bent
+        if overlap and width <= path.length:
+            warnings.append(_overlap_warning(text))
 
     gap = None
     if isinstance(a, StampArrangement):
@@ -324,34 +352,44 @@ def _set_round(spec: TextSpec, setter: _Setter) -> _Block:
 
 
 def _set_curve(spec: TextSpec, setter: _Setter) -> _Block:
-    """Text entlang einer freien Kurve. Weitere Zeilen laufen parallel darunter."""
+    """Text entlang einer Kurve oder Kontur. Weitere Zeilen laufen parallel darunter."""
     a = spec.arrangement
-    path = curves.samples(a.nodes)
+    if isinstance(a, PathArrangement):
+        closed, name = a.closed, "der Pfad"
+        path = curves.polyline_samples(a.points, closed)
+    else:
+        closed, name = False, "die Kurve"
+        path = curves.samples(a.nodes)
     if a.side == "right":
         path = curves.reverse(path)
     contours: list[Contour] = []
     warnings: list[str] = []
     if not path:
-        return _Block([], [], [], ["Die Kurve hat keine Länge."])
+        return _Block([], [], [], [f"{name[0].upper()}{name[1:]} hat keine Länge."])
     for i, text in enumerate(_split_lines(spec.text)):
         glyphs = setter.line(text)
         ink = geometry.bounds([c for g in glyphs for c in g.contours])
         if ink is None:
             continue
-        line = curves.SampledPath(path, a.offset_mm - i * setter.pitch)
+        line = curves.SampledPath(path, a.offset_mm - i * setter.pitch, closed)
         width = ink[2] - ink[0] + 2 * setter.bold
         free = line.length - width
-        start = a.start_mm + {"left": 0.0, "center": free / 2, "right": free}[spec.align]
+        if closed:  # der Text beginnt, sitzt mittig oder endet am Startpunkt
+            begin = line.from_guide(-a.start_mm if a.side == "right" else a.start_mm)
+            start = begin - {"left": 0.0, "center": width / 2, "right": width}[spec.align]
+        else:
+            start = a.start_mm + {"left": 0.0, "center": free / 2, "right": free}[spec.align]
         if free < -0.01:
             warnings.append(
-                f"„{text.strip()}“ ist länger als die Kurve ({_num(width)} von {_num(line.length)} mm)."
+                f"„{text.strip()}“ ist länger als {name} ({_num(width)} von {_num(line.length)} mm)."
             )
-        elif start < -0.01 or start > free + 0.01:
-            warnings.append(f"„{text.strip()}“ ragt über das Ende der Kurve hinaus.")
+        elif not closed and (start < -0.01 or start > free + 0.01):
+            warnings.append(f"„{text.strip()}“ ragt über das Ende der Leitlinie hinaus.")
         middle = (ink[0] + ink[2]) / 2
-        for g in glyphs:
-            g.contours = geometry.bend(g.contours, g.pivot, g.pivot - middle + start + width / 2, line)
-        contours += [c for w in setter.words(glyphs) for c in w]
+        bent, overlap = _bend_line(setter, glyphs, start + width / 2 - middle, line)
+        contours += bent
+        if overlap and free >= -0.01:
+            warnings.append(_overlap_warning(text))
     return _Block(geometry.union(contours), [], setter.missing, warnings)
 
 

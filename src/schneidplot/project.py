@@ -16,7 +16,7 @@ from schneidplot import __version__
 from schneidplot.plotcore import Polyline
 from schneidplot.text.spec import TextSpec
 
-FORMAT_VERSION = 3  # 2: Text auf Kreisbogen und Stempel, 3: Bézierkurve
+FORMAT_VERSION = 4  # 2: Text auf Kreisbogen und Stempel, 3: Bézierkurve, 4: Pfad aus Motiv
 SUFFIX = ".schneidplot"
 
 

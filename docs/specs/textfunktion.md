@@ -216,3 +216,13 @@ Diese Punkte gehen den Angaben oben vor.
 - **Überlänge:** Der Text läuft am Kurvenende gerade weiter, mit Warnung.
 - **Ecken** entstehen mit Alt+Ziehen am Anfasser, Alt+Ziehen am Knoten rundet ihn wieder.
 - Entgitterlinien und Einpassbreite gibt es nur bei geradem Text.
+
+### Umsetzung Phase 4 (17.12.2026)
+
+- **Auswahl:** Bei mehreren Konturen gilt die, die dem Rechtsklick am nächsten liegt. Sie ist markiert, solange das Menü offen ist.
+- **Die Kontur verlässt das Motiv** und wird zur Leitlinie. Geschnitten wird sie nur noch mit „Leitlinie mitschneiden“. Der Rest des Motivs bleibt genau liegen.
+- **Geschlossene Pfade:** Seite „Außen“ oder „Innen“. Der Text beginnt, sitzt mittig oder endet am Startpunkt, je nach Ausrichtung. Vorgabe ist oben mittig.
+- **Offene Pfade** laufen von links nach rechts und verhalten sich wie die Bézierkurve.
+- **Ecken:** Knicke ab 30° bleiben Ecken, kleinere gelten als Teil einer Rundung.
+- **HPGL-Motive** gehen ebenfalls.
+- **Warnung bei Berührung:** Wachsen auf Bogen, Stempel, Kurve oder Pfad getrennte Buchstaben zusammen, gibt es eine Warnung.

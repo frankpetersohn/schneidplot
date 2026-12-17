@@ -23,7 +23,6 @@ Jeder Punkt eignet sich als GitHub-Issue. Viele davon taugen auch als Arbeitspak
 
 ## Bedienung
 
-- [ ] Text entlang eines SVG-Pfads (Phase 4)
 - [ ] Hilfe-Seite in der Anwendung
 
 ## Langfristig
