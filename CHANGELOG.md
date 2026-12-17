@@ -1,5 +1,16 @@
 # Änderungen
 
+## Unreleased
+
+- **Text direkt setzen:** alle installierten Schriften und ein eigener Schriftordner, Versalhöhe in mm, mehrzeilig, Ausrichtung, Zeilenabstand, Laufweite, Einpassen auf eine Breite, künstlich fett und kursiv
+- Überlappende Buchstaben werden zu einer Kontur verschmolzen
+- Schriftauswahl mit Vorschau, Suche und Favoriten
+- Entgitterrahmen und Entgitterlinien je Textfeld, Spiegelschrift mit Nachfrage, Warnung bei zu kleiner Schrift oder zu dünnen Strichen
+- **Projekte** speichern und laden (`.schneidplot`), Nachfrage bei ungespeicherten Änderungen
+- **Geänderte Tasten:** Strg+O/S gelten jetzt für Projekte. Motiv einfügen: Strg+I, HPGL speichern: Strg+E
+- Deutsche Beschriftung der Standarddialoge
+- Benötigt für die Entwicklung Python 3.11 oder neuer
+
 ## [0.1.0] – 2026-12-16
 
 Erste Version, am Mimaki CG-60SR getestet.

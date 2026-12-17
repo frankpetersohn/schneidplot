@@ -25,14 +25,32 @@
 | `to_hpgl(polylines, step_mm, overcut_mm, sort_inner_first)` | Sortiert nach Fläche der Bounding Box (kleine Teile zuerst) und hängt bei geschlossenen Konturen den Überschnitt an. |
 | `send_raw(printer, data)` | win32print im RAW-Modus |
 
-**`app.py` (PySide6).**
+**`text/` (ohne Qt).** Macht aus einer `TextSpec` Polylinien in derselben Form wie `load_svg`.
+
+| Modul | Aufgabe |
+|---|---|
+| `spec.py` | `TextSpec` und `FontRef`, unveränderlich und als JSON speicherbar |
+| `fonts.py` | Schriftindex mit Cache (`%LOCALAPPDATA%\SchneidPlot\fonts.json`), geladene Schriften, gemessene Versalhöhe |
+| `shaping.py` | HarfBuzz: Zeichen → Glyphen mit Kerning, Ligaturen und Laufweite |
+| `outlines.py` | Glyphen-Umrisse, Kurven in Linienstücke (höchstens `segment_mm` lang und 0,02 mm neben der Kurve) |
+| `geometry.py` | pyclipper: verschmelzen, Offset, Prüfung auf dünne Striche |
+| `layout.py` | `layout_text()`: Zeilen setzen, ausrichten, einpassen, Entgitterlinien, Warnungen, Drehung in Plotterachsen |
+
+**`project.py` (ohne Qt).** Liest und schreibt `.schneidplot`-Dateien (JSON). `format_version` steigt mit jeder Änderung am Format. Neuere Versionen weist die Software mit einer Meldung ab.
+
+**`app.py` und `gui/` (PySide6).**
 
 | Klasse | Aufgabe |
 |---|---|
-| `JobItem(QGraphicsPathItem)` | Ein Motiv. Die lokale Geometrie bleibt unverändert, Skalierung, Drehung und Spiegelung stecken in `setTransform()`, die Position in `setPos()`. `plot_polylines()` liefert die fertigen Plotterkoordinaten. |
-| `PlotView(QGraphicsView)` | Raster in `drawBackground`, Ursprung und Entgitterrahmen in `drawForeground`, Zoom und Pan |
+| `PlotItem(QGraphicsPathItem)` | Basis für alles, was geschnitten wird. Die lokale Geometrie bleibt unverändert, Skalierung, Drehung und Spiegelung stecken in `setTransform()`, die Position in `setPos()`. `plot_polylines()` liefert die fertigen Plotterkoordinaten. |
+| `JobItem` | Motiv aus einer SVG- oder HPGL-Datei |
+| `TextItem` | Textfeld. Jede Änderung läuft über `set_spec()`, der Ausrichtungspunkt (`anchor`) bleibt dabei liegen. |
+| `TextPanel`, `FontDialog` | Textbearbeitung mit 150 ms Entprellung, Schriftauswahl |
+| `PlotView(QGraphicsView)` | Raster in `drawBackground`, Ursprung und Entgitterrahmen in `drawForeground`, Zoom, Pan, Textwerkzeug |
 | `Ruler` | Lineal-Widget, liest die View-Transformation |
-| `MainWindow` | Panels, Menüs, Einstellungen (QSettings), Plot-Ablauf |
+| `MainWindow` | Panels, Menüs, Einstellungen (QSettings), Projekt, Plot-Ablauf |
+
+**Ungespeicherte Änderungen:** `MainWindow.project()` liefert den aktuellen Stand als `Project`. Weicht er vom zuletzt gespeicherten ab, erscheint das Sternchen im Titel. Einzelne „geändert“-Merker gibt es nicht.
 
 ## Koordinatensystem
 
@@ -51,4 +69,4 @@ Dabei ist `s` die Zoomstufe in px/mm. Deshalb sind in der Oberfläche einige Din
 
 ## Einstellungen
 
-QSettings unter `SchneidPlot/SchneidPlot` (Windows: Registry, HKCU\Software\SchneidPlot). Gespeichert werden Material, Raster, Schneid-Optionen, Schrittweite und der zuletzt gewählte Drucker.
+QSettings unter `SchneidPlot/SchneidPlot` (Windows: Registry, HKCU\Software\SchneidPlot). Gespeichert werden Material, Raster, Schneid-Optionen, Schrittweite, der zuletzt gewählte Drucker, zuletzt geöffnete Projekte, Warngrenzen und eigener Schriftordner für Texte sowie Schriftfavoriten.

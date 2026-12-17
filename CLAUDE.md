@@ -13,6 +13,7 @@ pip install -e ".[dev]"     # Entwicklungsinstallation
 python -m schneidplot       # Anwendung starten (oder: schneidplot)
 pytest -q                   # Tests
 ruff check src tests        # Codeprüfung
+ruff format src tests       # Formatierung (CI prüft mit --check)
 pyinstaller packaging/schneidplot.spec --noconfirm   # Windows-Bundle -> dist/SchneidPlot/
 ```
 
@@ -23,8 +24,11 @@ GUI-Tests ohne Bildschirm (Linux/CI): `QT_QPA_PLATFORM=offscreen`. Modale Dialog
 | Pfad | Inhalt |
 |---|---|
 | `src/schneidplot/plotcore.py` | Kernlogik **ohne Qt**: SVG/HPGL einlesen, HPGL erzeugen, RAW-Druck. Muss ohne GUI nutzbar bleiben (späterer Web-Schneide-Server). |
-| `src/schneidplot/app.py` | PySide6-Oberfläche: `JobItem` (Motiv), `PlotView` (Ansicht, Raster), `Ruler`, `MainWindow` |
-| `tests/` | pytest, bisher nur `plotcore` |
+| `src/schneidplot/text/` | Textkern **ohne Qt**: Schriftindex, Shaping, Umrisse, Verschmelzen, Satz (`TextSpec` → Polylinien) |
+| `src/schneidplot/project.py` | Projektdatei `.schneidplot`, **ohne Qt** |
+| `src/schneidplot/app.py` | PySide6-Oberfläche: `PlotView` (Ansicht, Raster), `Ruler`, `MainWindow` |
+| `src/schneidplot/gui/` | `PlotItem` (Basis), `JobItem` (Motiv), `TextItem`, Text-Panel, Schriftdialog |
+| `tests/` | pytest. Testschriften in `tests/fonts/` (OFL), Tests nutzen nie Systemschriften |
 | `examples/` | Testdateien (`test_F.svg` für Ausrichtungstests) |
 | `tools/mimaki_testquadrat.py` | Eigenständiges Diagnoseskript aus dem ersten Hardwaretest |
 | `packaging/` | PyInstaller-Spec, Inno-Setup-Skript |
@@ -37,6 +41,8 @@ GUI-Tests ohne Bildschirm (Linux/CI): `QT_QPA_PLATFORM=offscreen`. Modale Dialog
 - **SVG-Import:** SVG rechts → Plotter −Y, SVG unten → Plotter −X. Danach normalisieren (linke untere Ecke der Bounding Box = 0,0). So steht ein Motiv auf dem Bildschirm richtig herum. Ob es auch richtig herum aus dem Plotter kommt, muss noch gezielt mit `examples/test_F.svg` geprüft werden (siehe Roadmap).
 - **Polylinie** = `(list[(x_mm, y_mm)], geschlossen: bool)`. Kurven werden beim Import segmentiert.
 - **Plotter-Einstellungen** (Druck, Geschwindigkeit, Messer-Offset) kommen vom Gerät. Die Software sendet keine `VS`/`FS`-Befehle.
+- **Textfelder:** Versalhöhe am „H“ gemessen. Änderungen nur über `TextItem.set_spec()`. Spiegelschrift ist `mirrored` am Element, nicht in der `TextSpec`. Entscheidungen stehen in `docs/specs/textfunktion.md`.
+- **Projektformat:** Bei Änderungen `FORMAT_VERSION` in `project.py` erhöhen und alte Versionen weiter lesen.
 - **Sprache:** Bedienoberfläche, Kommentare, Doku und Commit-Nachrichten auf **Deutsch**. Bezeichner im Code auf Englisch.
 - `numpy`/`scipy` **nicht** als Abhängigkeit einführen. svgelements kommt ohne sie aus, und das hält den Installer klein (siehe Excludes in der Spec).
 

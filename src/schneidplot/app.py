@@ -4,6 +4,8 @@ SchneidPlot – Schneideplotter-Software für den Mimaki CG-60SR
 - SVG- und HPGL-Dateien öffnen (auch mehrere, auch per Drag & Drop)
 - Darstellung auf dem Material mit Raster und Linealen (mm)
 - Verschieben (Maus, Pfeiltasten, Zahlenfelder), Skalieren, Drehen, Spiegeln, Duplizieren
+- Text setzen: alle installierten Schriften, Versalhöhe in mm, bleibt bearbeitbar
+- Projekte speichern und laden (.schneidplot)
 - Entgitterrahmen, Überschnitt, Schneidreihenfolge (innen vor außen)
 - Plotten per RAW-Druck an den Windows-Drucker oder als HPGL-Datei speichern
 
@@ -15,18 +17,16 @@ from __future__ import annotations
 import math
 import os
 import sys
+import threading
 
-from PySide6.QtCore import QPointF, QRectF, QSettings, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtCore import QLibraryInfo, QPointF, QRectF, QSettings, Qt, QTranslator, Signal
+from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPainter, QPen, QTransform
 from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
-    QDoubleSpinBox,
     QFileDialog,
     QFormLayout,
-    QGraphicsItem,
-    QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsView,
     QGridLayout,
@@ -39,18 +39,39 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QToolBar,
     QVBoxLayout,
     QWidget,
 )
 
 from schneidplot import __version__, plotcore
+from schneidplot.gui.font_dialog import read_list
+from schneidplot.gui.items import COL_WEED, JobItem, PlotItem
+from schneidplot.gui.text_item import TextItem
+from schneidplot.gui.text_panel import TextPanel
+from schneidplot.gui.text_settings import TextSettingsDialog, read_limits
+from schneidplot.gui.widgets import spin
+from schneidplot.project import (
+    SUFFIX,
+    Cutting,
+    ImportElement,
+    Material,
+    Project,
+    ProjectError,
+    TextElement,
+    Transform,
+    load_project,
+    save_project,
+)
+from schneidplot.text import fonts as text_fonts
+from schneidplot.text.layout import Limits
+from schneidplot.text.spec import FontRef, TextSpec
 
 APP_NAME = "SchneidPlot"
 SAVE_TO_FILE = "– Als HPGL-Datei speichern –"
+PROJECT_FILTER = f"SchneidPlot-Projekt (*{SUFFIX})"
+MAX_RECENT_PROJECTS = 8
 
-COL_ITEM = QColor(20, 90, 200)
-COL_SELECTED = QColor(230, 110, 0)
-COL_OUTSIDE = QColor(210, 30, 30)
 COL_MATERIAL = QColor(255, 255, 255)
 COL_BG = QColor(225, 228, 232)
 COL_GRID_MINOR = QColor(0, 0, 0, 22)
@@ -58,111 +79,9 @@ COL_GRID_MAJOR = QColor(0, 0, 0, 55)
 
 
 # =========================================================================== #
-# Ein geladenes Motiv
-# =========================================================================== #
-
-class JobItem(QGraphicsPathItem):
-    """Ein Motiv (SVG/HPGL). Geometrie lokal in mm, linke untere Ecke = (0,0)."""
-
-    def __init__(self, name: str, polylines: list[plotcore.Polyline], window: MainWindow):
-        super().__init__()
-        self.name = name
-        self.polylines = polylines
-        self.window = window
-        self.scale_x = 1.0
-        self.scale_y = 1.0
-        self.rotation_deg = 0
-        self.mirrored = False
-
-        path = QPainterPath()
-        for pts, _closed in polylines:
-            path.moveTo(*pts[0])
-            for p in pts[1:]:
-                path.lineTo(*p)
-        self.setPath(path)
-        _, _, self.w, self.h = plotcore.bbox(polylines)
-
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
-                      | QGraphicsItem.ItemSendsGeometryChanges)
-        self.setAcceptHoverEvents(True)
-        self.setCursor(Qt.SizeAllCursor)
-        self.apply_transform()
-
-    # --- Geometrie -------------------------------------------------------- #
-
-    def apply_transform(self) -> None:
-        """Skalierung, Spiegelung, Drehung anwenden; linke untere Ecke bleibt bei pos()."""
-        # erst skalieren, dann drehen, dann spiegeln (Spiegelachse = Bildschirm-senkrecht,
-        # d. h. Plotter-Y wird umgedreht -> auf dem Bildschirm links/rechts gespiegelt)
-        t = (QTransform.fromScale(self.scale_x, self.scale_y)
-             * QTransform().rotate(self.rotation_deg)
-             * QTransform.fromScale(1, -1 if self.mirrored else 1))
-        r = t.mapRect(QRectF(0, 0, self.w, self.h))
-        self.setTransform(t * QTransform.fromTranslate(-r.left(), -r.top()))
-        self.update_pen()
-
-    def rect_mm(self) -> QRectF:
-        """Exakte Ausdehnung in Plotter-Koordinaten (ohne Strichbreite)."""
-        return self.sceneTransform().mapRect(QRectF(0, 0, self.w, self.h))
-
-    def size_mm(self) -> tuple[float, float]:
-        r = self.transform().mapRect(QRectF(0, 0, self.w, self.h))
-        return r.width(), r.height()
-
-    def plot_polylines(self) -> list[plotcore.Polyline]:
-        t = self.sceneTransform()
-        return [([t.map(x, y) for x, y in pts], closed) for pts, closed in self.polylines]
-
-    def is_outside(self) -> bool:
-        return not self.window.material_rect().contains(self.rect_mm().adjusted(0.01, 0.01, -0.01, -0.01))
-
-    # --- Darstellung ------------------------------------------------------ #
-
-    def update_pen(self) -> None:
-        if self.isSelected():
-            col = COL_SELECTED
-        elif self.scene() is not None and self.is_outside():
-            col = COL_OUTSIDE
-        else:
-            col = COL_ITEM
-        pen = QPen(col, 2 if self.isSelected() else 1.4)
-        pen.setCosmetic(True)
-        self.setPen(pen)
-
-    def shape(self) -> QPainterPath:
-        # ganze Fläche anklickbar machen, nicht nur die Linien
-        p = QPainterPath()
-        p.addRect(QRectF(0, 0, self.w, self.h))
-        return p
-
-    def paint(self, painter, option, widget=None):
-        if self.isSelected():
-            painter.save()
-            pen = QPen(COL_SELECTED, 1, Qt.DashLine)
-            pen.setCosmetic(True)
-            painter.setPen(pen)
-            painter.setBrush(QColor(230, 110, 0, 18))
-            painter.drawRect(QRectF(0, 0, self.w, self.h))
-            painter.restore()
-        option.state &= ~option.state.State_Selected  # Qt-Standardrahmen unterdrücken
-        super().paint(painter, option, widget)
-
-    def itemChange(self, change, value):
-        if change == QGraphicsItem.ItemPositionChange and self.window.snap_enabled():
-            g = self.window.snap_step()
-            return QPointF(round(value.x() / g) * g, round(value.y() / g) * g)
-        if change in (QGraphicsItem.ItemPositionHasChanged, QGraphicsItem.ItemSelectedHasChanged):
-            try:
-                self.update_pen()
-                self.window.on_item_changed(self)
-            except RuntimeError:
-                pass  # Fenster wird gerade geschlossen
-        return super().itemChange(change, value)
-
-
-# =========================================================================== #
 # Ansicht mit Raster, Zoom, Pan
 # =========================================================================== #
+
 
 class PlotView(QGraphicsView):
     view_changed = Signal()
@@ -180,11 +99,19 @@ class PlotView(QGraphicsView):
         self.setMouseTracking(True)
         self.setBackgroundBrush(COL_BG)
         self._pan_start = None
+        self.text_tool = False
         # Sicht von vorn auf den Plotter (wie FineCut):
         # Ursprung unten rechts, X (Vorschub) nach oben, Y (Wagen) nach links
         self.setTransform(QTransform(0, -3, -3, 0, 0, 0))  # 3 px/mm
         self.horizontalScrollBar().valueChanged.connect(self.view_changed)
         self.verticalScrollBar().valueChanged.connect(self.view_changed)
+
+    def set_text_tool(self, on: bool) -> None:
+        self.text_tool = on
+        if on:
+            self.viewport().setCursor(Qt.CrossCursor)
+        else:
+            self.viewport().unsetCursor()
 
     def px_per_mm(self) -> float:
         t = self.transform()
@@ -239,7 +166,7 @@ class PlotView(QGraphicsView):
         # Vorschau Entgitterrahmen
         frame = self.window.weed_frame_rect()
         if frame is not None:
-            pen = QPen(QColor(0, 150, 70), 1.2, Qt.DashLine)
+            pen = QPen(COL_WEED, 1.2, Qt.DashLine)
             pen.setCosmetic(True)
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
@@ -262,6 +189,9 @@ class PlotView(QGraphicsView):
         if event.button() == Qt.MiddleButton:
             self._pan_start = event.position()
             self.setCursor(Qt.ClosedHandCursor)
+            return
+        if event.button() == Qt.LeftButton and self.text_tool:
+            self.window.create_text(self.mapToScene(event.position().toPoint()))
             return
         super().mousePressEvent(event)
 
@@ -296,12 +226,20 @@ class PlotView(QGraphicsView):
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
             self.window.remove_selected()
             return
+        # Nur hier und nicht als Tastenkürzel, sonst fehlt das T beim Tippen
+        if event.key() == Qt.Key_T and event.modifiers() in (Qt.NoModifier, Qt.ShiftModifier):
+            self.window.text_action.trigger()
+            return
+        if event.key() == Qt.Key_Escape:
+            self.window.select_action.trigger()
+            return
         super().keyPressEvent(event)
 
 
 # =========================================================================== #
 # Lineale
 # =========================================================================== #
+
 
 class Ruler(QWidget):
     SIZE = 24
@@ -341,8 +279,7 @@ class Ruler(QWidget):
             p.drawLine(self.width() - 1, 0, self.width() - 1, self.height())
 
         vp = self.view.viewport()
-        vals = [self._coord(self.view.mapToScene(x, y))
-                for x, y in ((0, 0), (vp.width(), vp.height()))]
+        vals = [self._coord(self.view.mapToScene(x, y)) for x, y in ((0, 0), (vp.width(), vp.height()))]
         lo, hi = min(vals), max(vals)
 
         ppm = self.view.px_per_mm()
@@ -388,28 +325,16 @@ class Ruler(QWidget):
 # Hauptfenster
 # =========================================================================== #
 
-def spin(lo: float, hi: float, val: float, decimals: int = 1, suffix: str = " mm",
-         step: float = 1.0) -> QDoubleSpinBox:
-    s = QDoubleSpinBox()
-    s.setRange(lo, hi)
-    s.setDecimals(decimals)
-    s.setSingleStep(step)
-    s.setValue(val)
-    s.setSuffix(suffix)
-    s.setKeyboardTracking(False)
-    return s
-
 
 class MainWindow(QMainWindow):
-
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1300, 820)
+        self.resize(1340, 860)
         self.setAcceptDrops(True)
         self.settings = QSettings("SchneidPlot", APP_NAME)
         self._updating = False
 
+        self._start_font_scan()
         self.scene = QGraphicsScene()
         self.view = PlotView(self.scene, self)
         self.scene.selectionChanged.connect(self.on_selection_changed)
@@ -419,9 +344,13 @@ class MainWindow(QMainWindow):
         self._build_central()
         self._build_actions()
         self.update_scene_rect()
-        self.statusBar().showMessage("Dateien öffnen (Strg+O) oder hierher ziehen.")
+        self.project_path = ""
+        self._saved = self.project()
+        self.update_title()
+        self.statusBar().showMessage("Text setzen (T), Motiv einfügen (Strg+I) oder Dateien hierher ziehen.")
         self.view.mouse_moved.connect(
-            lambda p: self.statusBar().showMessage(f"X {p.x():7.1f} mm   Y {p.y():7.1f} mm"))
+            lambda p: self.statusBar().showMessage(f"X {p.x():7.1f} mm   Y {p.y():7.1f} mm")
+        )
 
     # --- Aufbau ----------------------------------------------------------- #
 
@@ -449,7 +378,7 @@ class MainWindow(QMainWindow):
 
     def _build_job_panel(self):
         panel = QWidget()
-        panel.setFixedWidth(250)
+        panel.setFixedWidth(290)
         v = QVBoxLayout(panel)
 
         box = QGroupBox("Motive")
@@ -459,7 +388,7 @@ class MainWindow(QMainWindow):
         self.job_list.itemSelectionChanged.connect(self.on_list_selection)
         bv.addWidget(self.job_list)
         row = QHBoxLayout()
-        b_open = QPushButton("Öffnen …")
+        b_open = QPushButton("Einfügen …")
         b_open.clicked.connect(self.open_files)
         b_del = QPushButton("Entfernen")
         b_del.clicked.connect(self.remove_selected)
@@ -467,6 +396,7 @@ class MainWindow(QMainWindow):
         row.addWidget(b_del)
         bv.addLayout(row)
         v.addWidget(box, 1)
+        box.setMinimumHeight(130)
 
         box = QGroupBox("Auswahl")
         f = QFormLayout(box)
@@ -491,8 +421,11 @@ class MainWindow(QMainWindow):
         f.addRow("Skalierung:", self.in_scale)
         f.addRow("", self.in_keep)
         row = QHBoxLayout()
-        for text, fn in (("↻ 90°", self.rotate_selected), ("⇋ Spiegeln", self.mirror_selected),
-                         ("Duplizieren", self.duplicate_selected)):
+        for text, fn in (
+            ("↻ 90°", self.rotate_selected),
+            ("⇋ Spiegeln", self.mirror_selected),
+            ("Duplizieren", self.duplicate_selected),
+        ):
             b = QPushButton(text)
             b.clicked.connect(fn)
             row.addWidget(b)
@@ -500,6 +433,16 @@ class MainWindow(QMainWindow):
         self.sel_box = box
         box.setEnabled(False)
         v.addWidget(box)
+
+        # ersetzt den Bereich „Auswahl“, wenn ein Textfeld ausgewählt ist
+        self.text_panel = TextPanel(self)
+        self.text_scroll = QScrollArea()
+        self.text_scroll.setWidget(self.text_panel)
+        self.text_scroll.setWidgetResizable(True)
+        self.text_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.text_scroll.setFrameShape(QScrollArea.NoFrame)
+        self.text_scroll.hide()
+        v.addWidget(self.text_scroll, 4)
         self.left_panel = panel
 
     def _build_settings_panel(self):
@@ -530,8 +473,9 @@ class MainWindow(QMainWindow):
         f = QFormLayout(box)
         self.overcut = spin(0, 10, float(s.value("overcut", 1.0)), 1, " mm", 0.5)
         self.segment = spin(0.05, 5, float(s.value("segment", 0.5)), 2, " mm", 0.1)
-        self.segment.setToolTip("Max. Länge der Linienstücke, in die Kurven zerlegt werden "
-                                "(gilt beim Öffnen von SVG)")
+        self.segment.setToolTip(
+            "Max. Länge der Linienstücke, in die Kurven zerlegt werden (gilt für Texte und beim Einfügen von SVG)"
+        )
         self.inner_first = QCheckBox("Innen vor außen")
         self.inner_first.setChecked(s.value("inner_first", "true") == "true")
         self.weed = QCheckBox("Entgitterrahmen")
@@ -541,6 +485,11 @@ class MainWindow(QMainWindow):
         for wdg in (self.weed, self.only_selected):
             wdg.toggled.connect(lambda: self.view.viewport().update())
         self.weed_margin.valueChanged.connect(lambda: self.view.viewport().update())
+        self.segment.valueChanged.connect(self.refresh_texts)
+        for wdg in (self.overcut, self.segment, self.weed_margin):
+            wdg.valueChanged.connect(self.update_title)
+        for wdg in (self.inner_first, self.weed):
+            wdg.toggled.connect(self.update_title)
         f.addRow("Überschnitt:", self.overcut)
         f.addRow("Kurvensegment:", self.segment)
         f.addRow("", self.inner_first)
@@ -588,38 +537,56 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self):
         m = self.menuBar().addMenu("&Datei")
-        for text, key, fn in (("Öffnen …", QKeySequence.Open, self.open_files),
-                              ("Alles entfernen", None, self.clear_all),
-                              (None, None, None),
-                              ("Plotten", "Ctrl+P", self.plot),
-                              ("HPGL speichern …", "Ctrl+S", lambda: self.plot(force_file=True)),
-                              (None, None, None),
-                              ("Beenden", QKeySequence.Quit, self.close)):
+        for text, key, fn in (
+            ("Neues Projekt", QKeySequence.New, self.new_project),
+            ("Projekt öffnen …", QKeySequence.Open, self.open_project),
+            ("Zuletzt geöffnet", "recent", None),
+            ("Projekt speichern", QKeySequence.Save, self.save),
+            ("Projekt speichern unter …", "Ctrl+Shift+S", self.save_as),
+            (None, None, None),
+            ("Motiv einfügen …", "Ctrl+I", self.open_files),
+            ("Alles entfernen", None, self.clear_all),
+            (None, None, None),
+            ("Plotten", "Ctrl+P", self.plot),
+            ("HPGL speichern …", "Ctrl+E", lambda: self.plot(force_file=True)),
+            (None, None, None),
+            ("Einstellungen für Texte …", None, self.edit_text_settings),
+            (None, None, None),
+            ("Beenden", QKeySequence.Quit, self.close),
+        ):
             if text is None:
                 m.addSeparator()
+                continue
+            if key == "recent":
+                self.recent_menu = m.addMenu(text)
+                self.recent_menu.aboutToShow.connect(self._fill_recent_menu)
                 continue
             a = QAction(text, self)
             if key:
                 a.setShortcut(key)
-            a.triggered.connect(fn)
+            a.triggered.connect(lambda _checked=False, fn=fn: fn())
             m.addAction(a)
 
         m = self.menuBar().addMenu("&Bearbeiten")
-        for text, key, fn in (("Alles auswählen", QKeySequence.SelectAll, self.select_all),
-                              ("Duplizieren", "Ctrl+D", self.duplicate_selected),
-                              ("90° drehen", "Ctrl+R", self.rotate_selected),
-                              ("Spiegeln", "Ctrl+M", self.mirror_selected),
-                              ("Anordnen (nebeneinander)", "Ctrl+L", self.arrange)):
+        for text, key, fn in (
+            ("Alles auswählen", QKeySequence.SelectAll, self.select_all),
+            ("Duplizieren", "Ctrl+D", self.duplicate_selected),
+            ("90° drehen", "Ctrl+R", self.rotate_selected),
+            ("Spiegeln", "Ctrl+M", self.mirror_selected),
+            ("Anordnen (nebeneinander)", "Ctrl+L", self.arrange),
+        ):
             a = QAction(text, self)
             a.setShortcut(key)
             a.triggered.connect(fn)
             m.addAction(a)
 
         m = self.menuBar().addMenu("&Ansicht")
-        for text, key, fn in (("Material einpassen", "Ctrl+0", lambda: self.view.fit(self.material_rect())),
-                              ("Motive einpassen", "Ctrl+9", self.fit_jobs),
-                              ("Vergrößern", QKeySequence.ZoomIn, lambda: self.view.zoom(1.25)),
-                              ("Verkleinern", QKeySequence.ZoomOut, lambda: self.view.zoom(0.8))):
+        for text, key, fn in (
+            ("Material einpassen", "Ctrl+0", lambda: self.view.fit(self.material_rect())),
+            ("Motive einpassen", "Ctrl+9", self.fit_jobs),
+            ("Vergrößern", QKeySequence.ZoomIn, lambda: self.view.zoom(1.25)),
+            ("Verkleinern", QKeySequence.ZoomOut, lambda: self.view.zoom(0.8)),
+        ):
             a = QAction(text, self)
             a.setShortcut(key)
             a.triggered.connect(fn)
@@ -630,12 +597,28 @@ class MainWindow(QMainWindow):
         a.triggered.connect(self.show_about)
         m.addAction(a)
 
+        bar = QToolBar("Werkzeuge")
+        bar.setObjectName("tools")
+        bar.setMovable(False)
+        group = QActionGroup(self)
+        self.select_action = QAction("⬚ Auswählen", self, checkable=True, checked=True)
+        self.select_action.setToolTip("Auswählen und verschieben (Esc)")
+        self.text_action = QAction("T  Text", self, checkable=True)
+        self.text_action.setToolTip("Textwerkzeug (T): auf die Fläche klicken, dann links tippen")
+        self.text_action.toggled.connect(self.view.set_text_tool)
+        for a in (self.select_action, self.text_action):
+            group.addAction(a)
+            bar.addAction(a)
+        self.addToolBar(bar)
+
     def show_about(self):
         QMessageBox.about(
-            self, f"Über {APP_NAME}",
+            self,
+            f"Über {APP_NAME}",
             f"<b>{APP_NAME} {__version__}</b><br>"
             "Schneideplotter-Software für den Mimaki CG-60SR (MGL-IIc / HP-GL).<br><br>"
-            "BerufsschulCampus Schwalmstadt")
+            "BerufsschulCampus Schwalmstadt",
+        )
 
     # --- Hilfen ----------------------------------------------------------- #
 
@@ -646,6 +629,7 @@ class MainWindow(QMainWindow):
         if not self.weed.isChecked():
             return None
         jobs = self.selected_jobs() if self.only_selected.isChecked() else self.jobs()
+        jobs = [j for j in jobs if j.polylines]  # leere Textfelder zählen nicht
         if not jobs:
             return None
         r = jobs[0].rect_mm()
@@ -668,11 +652,11 @@ class MainWindow(QMainWindow):
     def step_mm(self) -> float:
         return float(self.step.currentText())
 
-    def jobs(self) -> list[JobItem]:
-        return [i for i in self.scene.items(Qt.AscendingOrder) if isinstance(i, JobItem)]
+    def jobs(self) -> list[PlotItem]:
+        return [i for i in self.scene.items(Qt.AscendingOrder) if isinstance(i, PlotItem)]
 
-    def selected_jobs(self) -> list[JobItem]:
-        return [i for i in self.scene.selectedItems() if isinstance(i, JobItem)]
+    def selected_jobs(self) -> list[PlotItem]:
+        return [i for i in self.scene.selectedItems() if isinstance(i, PlotItem)]
 
     def update_scene_rect(self):
         r = self.material_rect()
@@ -693,16 +677,264 @@ class MainWindow(QMainWindow):
         else:
             self.printer.setCurrentText(SAVE_TO_FILE)
 
+    # --- Text ------------------------------------------------------------- #
+
+    def _start_font_scan(self) -> None:
+        """Schriften im Hintergrund einlesen, damit das Fenster sofort da ist."""
+        dirs = text_fonts.system_font_dirs()
+        if own := str(self.settings.value("font_dir", "") or ""):
+            dirs.append(own)
+        self._fonts = text_fonts.FontIndex(dirs)
+        self._font_thread = threading.Thread(target=self._fonts.scan, daemon=True)
+        self._font_thread.start()
+
+    def fonts(self) -> text_fonts.FontIndex:
+        """Der Schriftindex. Wartet, falls er noch aufgebaut wird."""
+        if self._font_thread is not None:
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            self._font_thread.join()
+            self._font_thread = None
+            QApplication.restoreOverrideCursor()
+        return self._fonts
+
+    def text_limits(self) -> Limits:
+        return read_limits(self.settings)
+
+    def text_items(self) -> list[TextItem]:
+        return [j for j in self.jobs() if isinstance(j, TextItem)]
+
+    def create_text(self, pos: QPointF) -> TextItem | None:
+        """Neues Textfeld, 'pos' wird der Anfang der Grundlinie."""
+        self.select_action.trigger()
+        self.text_panel.flush()
+        s = self.settings
+        ref = FontRef(str(s.value("text_family", "Arial")), str(s.value("text_style", "Regular")))
+        face = self.fonts().find(ref) or self.fonts().substitute(ref)
+        if face is None:
+            QMessageBox.warning(self, APP_NAME, "Es wurden keine Schriften gefunden.")
+            return None
+        if self.snap_enabled():
+            g = self.snap_step()
+            pos = QPointF(round(pos.x() / g) * g, round(pos.y() / g) * g)
+        item = TextItem(TextSpec("Text", face.ref()), self)
+        item.place_anchor(pos)
+        self.add_item(item)
+        self.edit_text(item)
+        self.text_panel.text.selectAll()
+        return item
+
+    def edit_text(self, item: TextItem) -> None:
+        self.scene.clearSelection()
+        item.setSelected(True)
+        self.update_panel()
+        self.text_panel.text.setFocus()
+
+    def on_text_changed(self, item: TextItem) -> None:
+        for row in range(self.job_list.count()):
+            li = self.job_list.item(row)
+            if li.data(Qt.UserRole) is item:
+                li.setText(item.name)
+        self.settings.setValue("text_family", item.spec.font.family)
+        self.settings.setValue("text_style", item.spec.font.style)
+        self.after_geometry_change()
+
+    def refresh_texts(self) -> None:
+        for t in self.text_items():
+            t.refresh_in_place()
+        self.after_geometry_change()
+
+    def edit_text_settings(self) -> None:
+        old = self.settings.value("font_dir", "")
+        if TextSettingsDialog(self.settings, self).exec():
+            if self.settings.value("font_dir", "") != old:
+                self.fonts()  # laufendes Einlesen abwarten, beide nutzen denselben Cache
+                self._start_font_scan()
+            self.refresh_texts()
+
+    # --- Projekt ---------------------------------------------------------- #
+
+    def project(self) -> Project:
+        """Aktueller Stand, zum Speichern und zum Erkennen von Änderungen."""
+        items = []
+        for j in self.jobs():
+            t = Transform(j.pos().x(), j.pos().y(), j.scale_x, j.scale_y, j.rotation_deg, j.mirrored)
+            if isinstance(j, TextItem):
+                items.append(TextElement(j.spec, t))
+            else:
+                items.append(ImportElement(j.name, j.polylines, t))
+        return Project(
+            Material(self.mat_w.value(), self.mat_h.value()),
+            Cutting(
+                self.overcut.value(),
+                self.segment.value(),
+                self.inner_first.isChecked(),
+                self.weed.isChecked(),
+                self.weed_margin.value(),
+            ),
+            items,
+        )
+
+    def is_dirty(self) -> bool:
+        current = self.project()
+        if not self.project_path and not current.items:
+            return False  # leere Fläche ohne Datei
+        return current != self._saved
+
+    def update_title(self) -> None:
+        if not hasattr(self, "_saved"):
+            return  # Fenster wird noch aufgebaut
+        dirty = self.is_dirty()
+        name = os.path.basename(self.project_path)
+        if dirty and not name:
+            name = "Unbenannt"
+        title = f"{APP_NAME} {__version__}"
+        self.setWindowTitle(f"{'*' if dirty else ''}{name} – {title}" if name else title)
+
+    def confirm_discard(self) -> bool:
+        """Bei ungespeicherten Änderungen nachfragen. False = abbrechen."""
+        self.text_panel.flush()
+        if not self.is_dirty():
+            return True
+        answer = QMessageBox.question(
+            self,
+            APP_NAME,
+            "Das Projekt hat ungespeicherte Änderungen. Speichern?",
+            QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel,
+            QMessageBox.Save,
+        )
+        if answer == QMessageBox.Save:
+            return self.save()
+        return answer == QMessageBox.Discard
+
+    def new_project(self) -> None:
+        if self.confirm_discard():
+            self.clear_all()
+            self._set_saved("")
+
+    def _set_saved(self, path: str) -> None:
+        self.project_path = path
+        self._saved = self.project()
+        if path:
+            path = os.path.abspath(path)
+            recent = [path, *(p for p in read_list(self.settings, "recent_projects") if p != path)]
+            self.settings.setValue("recent_projects", recent[:MAX_RECENT_PROJECTS])
+            self.settings.setValue("last_dir", os.path.dirname(path))
+        self.update_title()
+
+    def _fill_recent_menu(self) -> None:
+        self.recent_menu.clear()
+        for path in read_list(self.settings, "recent_projects"):
+            a = self.recent_menu.addAction(os.path.basename(path).replace("&", "&&"))
+            a.setToolTip(path)
+            a.triggered.connect(lambda _checked=False, path=path: self.open_project(path))
+        if self.recent_menu.isEmpty():
+            self.recent_menu.addAction("(keine)").setEnabled(False)
+
+    def open_project(self, path: str = "") -> None:
+        if not self.confirm_discard():
+            return
+        if not path:
+            path, _ = QFileDialog.getOpenFileName(
+                self,
+                "Projekt öffnen",
+                self.settings.value("last_dir", os.path.expanduser("~")),
+                PROJECT_FILTER,
+            )
+            if not path:
+                return
+        try:
+            project = load_project(path)
+        except ProjectError as e:
+            QMessageBox.critical(self, APP_NAME, f"{os.path.basename(path)}: {e}")
+            return
+        self._show_project(project)
+        self._set_saved(path)
+        self.fit_jobs()
+        missing = sorted(
+            {f"{t.spec.font.family} {t.spec.font.style}" for t in self.text_items() if t.font_missing}
+        )
+        if missing:
+            QMessageBox.warning(
+                self,
+                APP_NAME,
+                "Diese Schriften fehlen auf dem PC. Die Textfelder bleiben erhalten und zeigen "
+                "eine Ersatzschrift:\n\n" + "\n".join(missing),
+            )
+
+    def _show_project(self, project: Project) -> None:
+        self.clear_all()
+        m, c = project.material, project.cutting
+        self.mat_w.setValue(m.length_x_mm)
+        self.mat_h.setValue(m.width_y_mm)
+        self.overcut.setValue(c.overcut_mm)
+        self.segment.setValue(c.segment_mm)
+        self.inner_first.setChecked(c.inner_first)
+        self.weed.setChecked(c.weed_frame)
+        self.weed_margin.setValue(c.weed_margin_mm)
+        for e in project.items:
+            t = e.transform
+            if isinstance(e, TextElement):
+                item = TextItem(e.spec, self)  # Textfelder haben immer die Skalierung 1
+            else:
+                item = JobItem(e.name, e.polylines, self)
+                item.scale_x, item.scale_y = t.scale_x, t.scale_y
+            item.rotation_deg, item.mirrored = t.rotation_deg, t.mirrored
+            item.apply_transform()
+            item.place(QPointF(t.x, t.y))
+            self.add_item(item)
+
+    def save(self) -> bool:
+        return self._save_to(self.project_path) if self.project_path else self.save_as()
+
+    def save_as(self) -> bool:
+        start = self.project_path or os.path.join(
+            str(self.settings.value("last_dir", "")), f"Projekt{SUFFIX}"
+        )
+        path, _ = QFileDialog.getSaveFileName(self, "Projekt speichern", start, PROJECT_FILTER)
+        if not path:
+            return False
+        if not path.lower().endswith(SUFFIX):
+            path += SUFFIX
+            if os.path.exists(path) and (
+                QMessageBox.question(self, APP_NAME, f"{os.path.basename(path)} gibt es schon. Ersetzen?")
+                != QMessageBox.Yes
+            ):
+                return False
+        return self._save_to(path)
+
+    def _save_to(self, path: str) -> bool:
+        self.text_panel.flush()
+        try:
+            save_project(self.project(), path)
+        except OSError as e:
+            QMessageBox.critical(self, APP_NAME, f"Speichern fehlgeschlagen:\n{e}")
+            return False
+        self._set_saved(path)
+        self.statusBar().showMessage(f"Gespeichert: {path}", 8000)
+        return True
+
     # --- Dateien ---------------------------------------------------------- #
 
     def open_files(self):
         start = self.settings.value("last_dir", os.path.expanduser("~"))
         files, _ = QFileDialog.getOpenFileNames(
-            self, "Dateien öffnen", start,
-            "Schneidedateien (*.svg *.hpgl *.plt *.hgl);;SVG (*.svg);;HPGL (*.hpgl *.plt *.hgl)")
+            self,
+            "Motiv einfügen",
+            start,
+            "Schneidedateien (*.svg *.hpgl *.plt *.hgl);;SVG (*.svg);;HPGL (*.hpgl *.plt *.hgl)",
+        )
         if files:
             self.settings.setValue("last_dir", os.path.dirname(files[0]))
             self.load_files(files)
+
+    def open_paths(self, files: list[str]) -> None:
+        """Projekt öffnen und/oder Motive einfügen (Drag & Drop, Befehlszeile)."""
+        projects = [f for f in files if f.lower().endswith(SUFFIX)]
+        others = [f for f in files if f not in projects]
+        if projects:
+            self.open_project(projects[0])
+        if others:
+            self.load_files(others)
 
     def load_files(self, files: list[str]):
         msgs = []
@@ -722,14 +954,16 @@ class MainWindow(QMainWindow):
         self.fit_jobs()
 
     def add_job(self, name: str, polylines, place: bool = True) -> JobItem:
-        item = JobItem(name, polylines, self)
+        return self.add_item(JobItem(name, polylines, self), place)
+
+    def add_item(self, item: PlotItem, place: bool = False) -> PlotItem:
         if place:
             # links neben die vorhandenen Motive legen (= +Y)
             top = max((j.rect_mm().bottom() for j in self.jobs()), default=-5.0)
             item.setPos(0, top + 5)
         self.scene.addItem(item)
         item.update_pen()
-        li = QListWidgetItem(name)
+        li = QListWidgetItem(item.name)
         li.setData(Qt.UserRole, item)
         self.job_list.addItem(li)
         self.update_scene_rect()
@@ -741,10 +975,13 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        files = [u.toLocalFile() for u in event.mimeData().urls()
-                 if u.toLocalFile().lower().endswith((".svg", ".hpgl", ".plt", ".hgl"))]
+        files = [
+            u.toLocalFile()
+            for u in event.mimeData().urls()
+            if u.toLocalFile().lower().endswith((".svg", ".hpgl", ".plt", ".hgl", SUFFIX))
+        ]
         if files:
-            self.load_files(files)
+            self.open_paths(files)
 
     # --- Bearbeiten ------------------------------------------------------- #
 
@@ -758,7 +995,7 @@ class MainWindow(QMainWindow):
             self._remove(item)
         self.update_info()
 
-    def _remove(self, item: JobItem):
+    def _remove(self, item: PlotItem):
         for row in range(self.job_list.count()):
             if self.job_list.item(row).data(Qt.UserRole) is item:
                 self.job_list.takeItem(row)
@@ -787,11 +1024,10 @@ class MainWindow(QMainWindow):
         self.after_geometry_change()
 
     def duplicate_selected(self):
+        self.text_panel.flush()
         new = []
         for j in self.selected_jobs():
-            c = self.add_job(j.name, j.polylines, place=False)
-            c.scale_x, c.scale_y, c.rotation_deg, c.mirrored = j.scale_x, j.scale_y, j.rotation_deg, j.mirrored
-            c.apply_transform()
+            c = self.add_item(j.clone())
             _, h = j.size_mm()
             c.setPos(j.pos() + QPointF(0, h + 5))  # links daneben
             new.append(c)
@@ -836,7 +1072,7 @@ class MainWindow(QMainWindow):
 
     # --- Panel-Synchronisation ------------------------------------------- #
 
-    def on_item_changed(self, item: JobItem):
+    def on_item_changed(self, item: PlotItem):
         if not self._updating:
             self.update_panel()
             self.update_info()
@@ -865,14 +1101,23 @@ class MainWindow(QMainWindow):
 
     def update_panel(self):
         sel = self.selected_jobs()
+        text = sel[0] if len(sel) == 1 and isinstance(sel[0], TextItem) else None
+        self.text_panel.set_item(text)
+        self.text_scroll.setVisible(text is not None)
+        self.sel_box.setVisible(text is None)
         self.sel_box.setEnabled(len(sel) == 1)
-        if len(sel) != 1:
+        if len(sel) != 1 or text is not None:
             return
         j = sel[0]
         w, h = j.size_mm()
         self._updating = True
-        for widget, val in ((self.in_x, j.pos().x()), (self.in_y, j.pos().y()),
-                            (self.in_w, h), (self.in_h, w), (self.in_scale, j.scale_x * 100)):
+        for widget, val in (
+            (self.in_x, j.pos().x()),
+            (self.in_y, j.pos().y()),
+            (self.in_w, h),
+            (self.in_h, w),
+            (self.in_scale, j.scale_x * 100),
+        ):
             widget.blockSignals(True)
             widget.setValue(val)
             widget.blockSignals(False)
@@ -916,14 +1161,15 @@ class MainWindow(QMainWindow):
         self.update_info()
 
     def update_info(self):
+        self.update_title()
         jobs = self.jobs()
         if not jobs:
             self.info.setText("Keine Motive geladen.")
             return
-        polys = [p for j in jobs for p in j.plot_polylines()]
+        count = sum(len(j.polylines) for j in jobs)
+        length = sum(j.cut_length_mm() for j in jobs)
         outside = sum(1 for j in jobs if j.is_outside())
-        text = (f"{len(jobs)} Motiv(e), {len(polys)} Konturen<br>"
-                f"Schnittlänge: {plotcore.cut_length_mm(polys) / 1000:.2f} m")
+        text = f"{len(jobs)} Motiv(e), {count} Konturen<br>Schnittlänge: {length / 1000:.2f} m"
         if outside:
             text += f"<br><span style='color:#c00'><b>{outside} Motiv(e) außerhalb des Materials!</b></span>"
         self.info.setText(text)
@@ -931,7 +1177,9 @@ class MainWindow(QMainWindow):
     # --- Plotten ---------------------------------------------------------- #
 
     def plot(self, force_file: bool = False):
+        self.text_panel.flush()
         jobs = self.selected_jobs() if self.only_selected.isChecked() else self.jobs()
+        jobs = [j for j in jobs if j.polylines]
         if not jobs:
             QMessageBox.information(self, APP_NAME, "Nichts zu schneiden.")
             return
@@ -947,36 +1195,52 @@ class MainWindow(QMainWindow):
             polylines.append(([(fx0, fy0), (fx1, fy0), (fx1, fy1), (fx0, fy1), (fx0, fy0)], True))
 
         if x0 < -0.01 or y0 < -0.01:
-            QMessageBox.warning(self, APP_NAME,
-                                "Teile liegen links oder unterhalb des Plotter-Ursprungs "
-                                "(negative Koordinaten). Bitte verschieben.")
+            QMessageBox.warning(
+                self,
+                APP_NAME,
+                "Teile liegen links oder unterhalb des Plotter-Ursprungs "
+                "(negative Koordinaten). Bitte verschieben.",
+            )
             return
         if any(j.is_outside() for j in jobs) or x1 > self.mat_w.value() or y1 > self.mat_h.value():
-            if QMessageBox.question(self, APP_NAME, "Teile liegen außerhalb des Materials. "
-                                    "Trotzdem fortfahren?") != QMessageBox.Yes:
+            if (
+                QMessageBox.question(
+                    self, APP_NAME, "Teile liegen außerhalb des Materials. Trotzdem fortfahren?"
+                )
+                != QMessageBox.Yes
+            ):
                 return
 
-        hpgl = plotcore.to_hpgl(polylines, self.step_mm(), self.overcut.value(),
-                                self.inner_first.isChecked())
+        if not self._confirm_texts([j for j in jobs if isinstance(j, TextItem)]):
+            return
+
+        hpgl = plotcore.to_hpgl(polylines, self.step_mm(), self.overcut.value(), self.inner_first.isChecked())
         data = hpgl.encode("ascii")
-        summary = (f"Bereich: {x1 - x0:.1f} × {y1 - y0:.1f} mm "
-                   f"(ab X {x0:.1f} / Y {y0:.1f})\n"
-                   f"Konturen: {len(polylines)}, Schnittlänge {plotcore.cut_length_mm(polylines) / 1000:.2f} m")
+        summary = (
+            f"Bereich: {x1 - x0:.1f} × {y1 - y0:.1f} mm "
+            f"(ab X {x0:.1f} / Y {y0:.1f})\n"
+            f"Konturen: {len(polylines)}, Schnittlänge {plotcore.cut_length_mm(polylines) / 1000:.2f} m"
+        )
 
         printer = self.printer.currentText()
         if force_file or printer == SAVE_TO_FILE or not printer:
-            path, _ = QFileDialog.getSaveFileName(self, "HPGL speichern",
-                                                  self.settings.value("last_dir", ""),
-                                                  "HPGL (*.hpgl *.plt)")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "HPGL speichern", self.settings.value("last_dir", ""), "HPGL (*.hpgl *.plt)"
+            )
             if path:
                 with open(path, "wb") as f:
                     f.write(data)
                 self.statusBar().showMessage(f"Gespeichert: {path} ({len(data)} Bytes)", 8000)
             return
 
-        if QMessageBox.question(self, APP_NAME,
-                                f"An „{printer}“ senden?\n\n{summary}\n\n"
-                                "Plotter im REMOTE-Modus? Ursprung gesetzt?") != QMessageBox.Yes:
+        if (
+            QMessageBox.question(
+                self,
+                APP_NAME,
+                f"An „{printer}“ senden?\n\n{summary}\n\nPlotter im REMOTE-Modus? Ursprung gesetzt?",
+            )
+            != QMessageBox.Yes
+        ):
             return
         try:
             n = plotcore.send_raw(printer, data)
@@ -985,9 +1249,30 @@ class MainWindow(QMainWindow):
             return
         self.statusBar().showMessage(f"{n} Bytes an „{printer}“ gesendet.", 8000)
 
+    def _confirm_texts(self, texts: list[TextItem]) -> bool:
+        """Nachfragen, bevor Spiegelschrift oder eine Ersatzschrift geschnitten wird."""
+        for affected, question in (
+            ([t for t in texts if t.mirrored], "Diese Texte werden in SPIEGELSCHRIFT geschnitten:"),
+            (
+                [t for t in texts if t.font_missing],
+                "Bei diesen Texten fehlt die Schrift, geschnitten wird die Ersatzschrift:",
+            ),
+        ):
+            if affected:
+                names = "\n".join(f"„{t.name}“" for t in affected)
+                if (
+                    QMessageBox.question(self, APP_NAME, f"{question}\n\n{names}\n\nFortfahren?")
+                    != QMessageBox.Yes
+                ):
+                    return False
+        return True
+
     # --- Beenden ---------------------------------------------------------- #
 
     def closeEvent(self, event):
+        if not self.confirm_discard():
+            event.ignore()
+            return
         s = self.settings
         s.setValue("mat_w", self.mat_w.value())
         s.setValue("mat_h", self.mat_h.value())
@@ -1001,6 +1286,7 @@ class MainWindow(QMainWindow):
         s.setValue("step", self.step.currentText())
         if self.printer.currentText() != SAVE_TO_FILE:
             s.setValue("printer", self.printer.currentText())
+        self.scene.selectionChanged.disconnect(self.on_selection_changed)
         super().closeEvent(event)
 
 
@@ -1009,16 +1295,20 @@ def main():
         # eigenes Taskleisten-Symbol statt "python.exe"
         try:
             import ctypes
+
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SchneidPlot.App")
         except Exception:  # noqa: BLE001
             pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
+    translator = QTranslator(app)  # deutsche Knöpfe in den Standarddialogen
+    if translator.load("qtbase_de", QLibraryInfo.path(QLibraryInfo.TranslationsPath)):
+        app.installTranslator(translator)
     w = MainWindow()
     w.show()
     files = [a for a in sys.argv[1:] if os.path.isfile(a)]
     if files:
-        w.load_files(files)
+        w.open_paths(files)
     else:
         w.view.fit(w.material_rect())
     sys.exit(app.exec())

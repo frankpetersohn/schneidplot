@@ -4,13 +4,17 @@
 
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_submodules
+
 ROOT = Path(SPECPATH).parent  # noqa: F821  (SPECPATH stellt PyInstaller bereit)
 
 a = Analysis(  # noqa: F821
     [str(ROOT / "packaging" / "launcher.py")],
     pathex=[str(ROOT / "src")],
     datas=[(str(ROOT / "examples"), "examples")],
-    hiddenimports=["win32print"],
+    # fontTools lädt die Tabellenmodule erst zur Laufzeit über ihren Namen
+    hiddenimports=["win32print", "uharfbuzz", "pyclipper",
+                   *collect_submodules("fontTools.ttLib.tables")],
     excludes=[
         # nicht benötigte Qt-Module weglassen -> kleineres Paket
         "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",

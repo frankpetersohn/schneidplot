@@ -4,7 +4,9 @@ Schneideplotter-Software für den **Mimaki CG-60SR**. Sie ersetzt FineCut und Il
 
 ## Funktionen
 
-- **Öffnen:** SVG und HPGL (`.svg`, `.hpgl`, `.plt`, `.hgl`), mehrere Dateien gleichzeitig, auch per Drag & Drop
+- **Text:** direkt setzen, mit allen installierten Schriften, Versalhöhe in mm oder auf Breite eingepasst. Der Text bleibt bearbeitbar.
+- **Projekte:** Anordnung samt Texten als `.schneidplot` speichern und laden
+- **Motive einfügen:** SVG und HPGL (`.svg`, `.hpgl`, `.plt`, `.hgl`), mehrere Dateien gleichzeitig, auch per Drag & Drop
 - **Ansicht:** Sicht von vorn wie bei FineCut, Ursprung unten rechts, Raster und Lineale in mm
 - **Anordnen:** Motive mit der Maus, den Pfeiltasten oder per Zahleneingabe verschieben, optional mit Einrasten am Raster
 - **Bearbeiten:** skalieren, um 90° drehen, spiegeln, duplizieren, automatisch anordnen
@@ -41,7 +43,24 @@ python -m schneidplot
 | Duplizieren / Drehen / Spiegeln | Strg+D / Strg+R / Strg+M |
 | Anordnen | Strg+L |
 | Material / Motive einpassen | Strg+0 / Strg+9 |
-| Plotten / HPGL speichern | Strg+P / Strg+S |
+| Textwerkzeug | T, dann auf die Fläche klicken |
+| Text bearbeiten | Doppelklick auf das Textfeld |
+| Projekt neu / öffnen / speichern / speichern unter | Strg+N / Strg+O / Strg+S / Strg+Umschalt+S |
+| Motiv einfügen | Strg+I |
+| Plotten / HPGL speichern | Strg+P / Strg+E |
+
+### Text setzen
+
+1. **T** drücken und auf die Fläche klicken. Der Klickpunkt wird der Anfang der Grundlinie.
+2. Links im Panel tippen. Die Vorschau zeigt genau die Konturen, die geschnitten werden.
+3. **Versalhöhe** ist die Höhe eines „H“ in mm. Mit **Auf Breite einpassen** gibt man stattdessen die Breite vor.
+
+- **Schrift:** Ein Klick auf den Schriftnamen öffnet die Liste mit Vorschau, Suche und Favoriten (Stern).
+- **Künstlich fett/kursiv** erscheint nur, wenn die Schrift keinen echten Schnitt dafür hat.
+- **Entgitterlinien** entfallen mit einer Warnung, wenn sie einem Buchstaben näher als 0,5 mm kämen.
+- **Spiegelschrift** ist in der Ansicht deutlich markiert, und vor dem Plotten fragt SchneidPlot nach.
+- **Warngrenzen** und ein **eigener Schriftordner** stehen unter *Datei › Einstellungen für Texte*.
+- Öffnet man ein Projekt auf einem PC ohne die verwendete Schrift, erscheint eine Ersatzschrift mit Warnung. Das Projekt merkt sich die ursprüngliche Schrift.
 
 **Hinweise:** Texte in SVG vorher in Inkscape mit „Pfad › Objekt in Pfad“ umwandeln. Geschnitten wird immer die Kontur. Druck, Geschwindigkeit und Messer-Offset kommen aus den CUT-Einstellungen am Plotter.
 
