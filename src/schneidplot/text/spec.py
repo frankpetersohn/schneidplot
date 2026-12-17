@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass, field, fields
 
 ALIGNMENTS = ("left", "center", "right")
@@ -53,7 +54,41 @@ class StampArrangement:
         _check_radius(self.radius_mm)
 
 
+@dataclass(frozen=True)
+class BezierNode:
+    """Knoten einer Bézierkurve, Anfasser relativ zum Knoten. Bei einer Ecke sind sie unabhängig."""
+
+    x: float
+    y: float
+    in_dx: float = 0.0
+    in_dy: float = 0.0
+    out_dx: float = 0.0
+    out_dy: float = 0.0
+    corner: bool = False
+
+
+@dataclass(frozen=True)
+class BezierArrangement:
+    """
+    Text entlang einer freien Kurve. Koordinaten im Textsystem (x nach rechts, y nach oben)
+    relativ zum Ausrichtungspunkt. Wo der Text sitzt, bestimmt TextSpec.align.
+    """
+
+    nodes: tuple[BezierNode, ...]
+    type: str = "bezier"
+    side: str = "left"  # "left": über der Kurve in Zeichenrichtung, "right": andere Seite
+    start_mm: float = 0.0  # verschiebt den Text entlang der Kurve
+    offset_mm: float = 0.0  # Abstand der Grundlinie zur Leitlinie
+
+    def __post_init__(self):
+        if len(self.nodes) < 2:
+            raise ValueError("Eine Kurve braucht mindestens zwei Knoten.")
+        if self.side not in CURVE_SIDES:
+            raise ValueError(f"Unbekannte Seite: {self.side!r}")
+
+
 SIDES = ("outside", "inside")
+CURVE_SIDES = ("left", "right")
 
 
 def _check_radius(radius: float) -> None:
@@ -61,8 +96,25 @@ def _check_radius(radius: float) -> None:
         raise ValueError("Der Radius muss größer als 0 sein.")
 
 
-Arrangement = StraightArrangement | ArcArrangement | StampArrangement
-ARRANGEMENTS = {"straight": StraightArrangement, "arc": ArcArrangement, "stamp": StampArrangement}
+Arrangement = StraightArrangement | ArcArrangement | StampArrangement | BezierArrangement
+ARRANGEMENTS = {
+    "straight": StraightArrangement,
+    "arc": ArcArrangement,
+    "stamp": StampArrangement,
+    "bezier": BezierArrangement,
+}
+
+
+def _finite(v) -> float:
+    v = float(v)
+    if not math.isfinite(v):
+        raise ValueError("Ungültige Zahl in der Textanordnung.")
+    return v
+
+
+def _node_from_dict(d: dict) -> BezierNode:
+    names = [f.name for f in fields(BezierNode) if f.name != "corner"]
+    return BezierNode(**{n: _finite(d[n]) for n in names if n in d}, corner=bool(d.get("corner", False)))
 
 
 def _arrangement_from_dict(data: dict) -> Arrangement:
@@ -70,10 +122,16 @@ def _arrangement_from_dict(data: dict) -> Arrangement:
     if kind not in ARRANGEMENTS:
         raise ValueError(f"Unbekannte Textanordnung: {kind!r}")
     cls = ARRANGEMENTS[kind]
-    known = {f.name for f in fields(cls)}
-    return cls(
-        **{k: float(v) if k.endswith(("_mm", "_deg")) else str(v) for k, v in data.items() if k in known}
-    )
+    values = {}
+    for f in fields(cls):
+        if f.name not in data:
+            continue
+        v = data[f.name]
+        if f.name == "nodes":
+            values[f.name] = tuple(_node_from_dict(n) for n in v)
+        else:
+            values[f.name] = _finite(v) if f.name.endswith(("_mm", "_deg")) else str(v)
+    return cls(**values)
 
 
 @dataclass(frozen=True)

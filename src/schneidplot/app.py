@@ -18,6 +18,7 @@ import math
 import os
 import sys
 import threading
+from dataclasses import replace
 
 from PySide6.QtCore import QLibraryInfo, QPointF, QRectF, QSettings, Qt, QTranslator, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPainter, QPen, QTransform
@@ -45,6 +46,7 @@ from PySide6.QtWidgets import (
 )
 
 from schneidplot import __version__, plotcore
+from schneidplot.gui.curve_editor import CurveDrawing, CurveEditor
 from schneidplot.gui.font_dialog import read_list
 from schneidplot.gui.items import COL_WEED, JobItem, PlotItem
 from schneidplot.gui.text_item import TextItem
@@ -65,7 +67,7 @@ from schneidplot.project import (
 )
 from schneidplot.text import fonts as text_fonts
 from schneidplot.text.layout import Limits
-from schneidplot.text.spec import FontRef, TextSpec
+from schneidplot.text.spec import BezierArrangement, FontRef, TextSpec
 
 APP_NAME = "SchneidPlot"
 SAVE_TO_FILE = "– Als HPGL-Datei speichern –"
@@ -100,13 +102,29 @@ class PlotView(QGraphicsView):
         self.setBackgroundBrush(COL_BG)
         self._pan_start = None
         self.text_tool = False
+        self.drawing: CurveDrawing | None = None  # Kurve, die gerade gezeichnet wird
         # Sicht von vorn auf den Plotter (wie FineCut):
         # Ursprung unten rechts, X (Vorschub) nach oben, Y (Wagen) nach links
         self.setTransform(QTransform(0, -3, -3, 0, 0, 0))  # 3 px/mm
         self.horizontalScrollBar().valueChanged.connect(self.view_changed)
         self.verticalScrollBar().valueChanged.connect(self.view_changed)
 
+    def start_drawing(self, item: TextItem) -> None:
+        self.drawing = CurveDrawing(item)
+        self.viewport().setCursor(Qt.CrossCursor)
+        self.setFocus()  # damit Enter und Esc hier ankommen
+        self.viewport().update()
+
+    def finish_drawing(self) -> None:
+        drawing, self.drawing = self.drawing, None
+        self.viewport().unsetCursor()
+        self.viewport().update()
+        if drawing is not None:
+            self.window.finish_curve_drawing(drawing)
+
     def set_text_tool(self, on: bool) -> None:
+        if on and self.drawing is not None:
+            self.finish_drawing()
         self.text_tool = on
         if on:
             self.viewport().setCursor(Qt.CrossCursor)
@@ -171,6 +189,8 @@ class PlotView(QGraphicsView):
             painter.setPen(pen)
             painter.setBrush(Qt.NoBrush)
             painter.drawRect(frame)
+        if self.drawing is not None:
+            self.drawing.paint(painter)
         # Plotter-Ursprung markieren
         s = 8 / self.px_per_mm()
         pen = QPen(QColor(200, 0, 0), 2)
@@ -190,10 +210,22 @@ class PlotView(QGraphicsView):
             self._pan_start = event.position()
             self.setCursor(Qt.ClosedHandCursor)
             return
+        if self.drawing is not None:
+            if event.button() == Qt.LeftButton:
+                self.drawing.press(self._drawing_pos(event))
+                self.viewport().update()
+            return
         if event.button() == Qt.LeftButton and self.text_tool:
             self.window.create_text(self.mapToScene(event.position().toPoint()))
             return
         super().mousePressEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        if self.drawing is None:
+            super().mouseDoubleClickEvent(event)
+
+    def _drawing_pos(self, event) -> QPointF:
+        return self.window.snap_point(self.mapToScene(event.position().toPoint()))
 
     def mouseMoveEvent(self, event):
         if self._pan_start is not None:
@@ -202,12 +234,19 @@ class PlotView(QGraphicsView):
             self.horizontalScrollBar().setValue(int(self.horizontalScrollBar().value() - d.x()))
             self.verticalScrollBar().setValue(int(self.verticalScrollBar().value() - d.y()))
         self.mouse_moved.emit(self.mapToScene(event.position().toPoint()))
+        if self.drawing is not None:
+            self.drawing.move(self._drawing_pos(event), 1 / self.px_per_mm())
+            self.viewport().update()
+            return
         super().mouseMoveEvent(event)
 
     def mouseReleaseEvent(self, event):
         if event.button() == Qt.MiddleButton:
             self._pan_start = None
             self.unsetCursor()
+            return
+        if self.drawing is not None:
+            self.drawing.release()
             return
         super().mouseReleaseEvent(event)
 
@@ -216,6 +255,10 @@ class PlotView(QGraphicsView):
         self.view_changed.emit()
 
     def keyPressEvent(self, event):
+        if self.drawing is not None:
+            if event.key() in (Qt.Key_Escape, Qt.Key_Return, Qt.Key_Enter):
+                self.finish_drawing()
+            return
         # Bildschirmrichtung -> Plotterachsen (links = +Y, oben = +X)
         moves = {Qt.Key_Left: (0, 1), Qt.Key_Right: (0, -1), Qt.Key_Up: (1, 0), Qt.Key_Down: (-1, 0)}
         if event.key() in moves:
@@ -224,7 +267,9 @@ class PlotView(QGraphicsView):
             self.window.nudge(dx * f, dy * f)
             return
         if event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
-            self.window.remove_selected()
+            editor = self.window.curve_editor
+            if editor is None or not editor.delete_selected():
+                self.window.remove_selected()
             return
         # Nur hier und nicht als Tastenkürzel, sonst fehlt das T beim Tippen
         if event.key() == Qt.Key_T and event.modifiers() in (Qt.NoModifier, Qt.ShiftModifier):
@@ -334,6 +379,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("SchneidPlot", APP_NAME)
         self._updating = False
 
+        self.curve_editor: CurveEditor | None = None
         self._start_font_scan()
         self.scene = QGraphicsScene()
         self.view = PlotView(self.scene, self)
@@ -649,6 +695,13 @@ class MainWindow(QMainWindow):
     def snap_step(self) -> float:
         return self.grid.value()
 
+    def snap_point(self, p: QPointF) -> QPointF:
+        """Nächster Rasterpunkt, falls das Einrasten an ist."""
+        if not self.snap_enabled():
+            return p
+        g = self.snap_step()
+        return QPointF(round(p.x() / g) * g, round(p.y() / g) * g)
+
     def step_mm(self) -> float:
         return float(self.step.currentText())
 
@@ -697,6 +750,40 @@ class MainWindow(QMainWindow):
             QApplication.restoreOverrideCursor()
         return self._fonts
 
+    def flush_edits(self) -> None:
+        """Eingaben übernehmen, die noch auf die Entprellung warten."""
+        if self.curve_editor is not None:
+            self.curve_editor.flush()
+        self.text_panel.flush()
+
+    def _update_curve_editor(self, item: TextItem | None) -> None:
+        """Knoten und Anfasser zeigen, solange genau ein Text auf einer Kurve gewählt ist."""
+        wanted = item is not None and isinstance(item.spec.arrangement, BezierArrangement)
+        editor = self.curve_editor
+        if editor is not None and (not wanted or editor.item is not item):
+            self.curve_editor = None
+            editor.flush()
+            self.scene.removeItem(editor)
+            editor = None
+        if wanted and editor is None:
+            self.curve_editor = CurveEditor(item, self)
+            self.scene.addItem(self.curve_editor)
+        elif wanted:
+            editor.sync()
+
+    def start_curve_drawing(self, item: TextItem) -> None:
+        self.flush_edits()
+        self.view.start_drawing(item)
+
+    def finish_curve_drawing(self, drawing: CurveDrawing) -> None:
+        item, result = drawing.item, drawing.result()
+        if result is None or item.scene() is None:
+            return  # weniger als zwei Knoten: alte Kurve behalten
+        start, nodes = result
+        item.set_spec(replace(item.spec, arrangement=replace(item.spec.arrangement, nodes=nodes)))
+        item.place_anchor(start)
+        self.on_text_changed(item)
+
     def text_limits(self) -> Limits:
         return read_limits(self.settings)
 
@@ -706,16 +793,14 @@ class MainWindow(QMainWindow):
     def create_text(self, pos: QPointF) -> TextItem | None:
         """Neues Textfeld, 'pos' wird der Anfang der Grundlinie."""
         self.select_action.trigger()
-        self.text_panel.flush()
+        self.flush_edits()
         s = self.settings
         ref = FontRef(str(s.value("text_family", "Arial")), str(s.value("text_style", "Regular")))
         face = self.fonts().find(ref) or self.fonts().substitute(ref)
         if face is None:
             QMessageBox.warning(self, APP_NAME, "Es wurden keine Schriften gefunden.")
             return None
-        if self.snap_enabled():
-            g = self.snap_step()
-            pos = QPointF(round(pos.x() / g) * g, round(pos.y() / g) * g)
+        pos = self.snap_point(pos)
         item = TextItem(TextSpec("Text", face.ref()), self)
         item.place_anchor(pos)
         self.add_item(item)
@@ -792,7 +877,7 @@ class MainWindow(QMainWindow):
 
     def confirm_discard(self) -> bool:
         """Bei ungespeicherten Änderungen nachfragen. False = abbrechen."""
-        self.text_panel.flush()
+        self.flush_edits()
         if not self.is_dirty():
             return True
         answer = QMessageBox.question(
@@ -903,7 +988,7 @@ class MainWindow(QMainWindow):
         return self._save_to(path)
 
     def _save_to(self, path: str) -> bool:
-        self.text_panel.flush()
+        self.flush_edits()
         try:
             save_project(self.project(), path)
         except OSError as e:
@@ -1024,7 +1109,7 @@ class MainWindow(QMainWindow):
         self.after_geometry_change()
 
     def duplicate_selected(self):
-        self.text_panel.flush()
+        self.flush_edits()
         new = []
         for j in self.selected_jobs():
             c = self.add_item(j.clone())
@@ -1103,6 +1188,7 @@ class MainWindow(QMainWindow):
         sel = self.selected_jobs()
         text = sel[0] if len(sel) == 1 and isinstance(sel[0], TextItem) else None
         self.text_panel.set_item(text)
+        self._update_curve_editor(text)
         self.text_scroll.setVisible(text is not None)
         self.sel_box.setVisible(text is None)
         self.sel_box.setEnabled(len(sel) == 1)
@@ -1177,7 +1263,7 @@ class MainWindow(QMainWindow):
     # --- Plotten ---------------------------------------------------------- #
 
     def plot(self, force_file: bool = False):
-        self.text_panel.flush()
+        self.flush_edits()
         jobs = self.selected_jobs() if self.only_selected.isChecked() else self.jobs()
         jobs = [j for j in jobs if j.polylines]
         if not jobs:

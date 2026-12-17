@@ -207,3 +207,12 @@ Diese Punkte gehen den Angaben oben vor.
 - **Abstand zwischen den Texten** = Mindestabstand. Das Panel zeigt die tatsächliche Lücke und warnt, wenn sie kleiner ist.
 - **Auf dem Kreis nicht verfügbar:** Entgitterlinien, Ausrichtung und Einpassbreite. Der Entgitterrahmen bleibt rechteckig.
 - Phase 2 begann auf Franks Wunsch vor dem Hardwaretest von Phase 1.
+
+### Umsetzung Phase 3 (17.12.2026)
+
+- **Lage auf der Kurve:** Ausrichtung links/mittig/rechts bezieht sich auf Anfang, Mitte und Ende der Kurve. Der Startversatz verschiebt den Text von dort aus.
+- **Andere Seite:** Der Text läuft in Gegenrichtung, damit er nicht gespiegelt ist.
+- **Bogenlänge** wird auf der Grundlinie gemessen, also einschließlich Linienabstand. Weitere Zeilen laufen parallel darunter.
+- **Überlänge:** Der Text läuft am Kurvenende gerade weiter, mit Warnung.
+- **Ecken** entstehen mit Alt+Ziehen am Anfasser, Alt+Ziehen am Knoten rundet ihn wieder.
+- Entgitterlinien und Einpassbreite gibt es nur bei geradem Text.

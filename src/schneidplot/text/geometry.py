@@ -89,6 +89,14 @@ def offset(contours: list[Contour], delta_mm: float) -> list[Contour]:
     return _to_mm(po.Execute(delta_mm * UNITS_PER_MM))
 
 
+def line_area(points: Contour, half_width_mm: float) -> list[Contour]:
+    """Fläche um einen offenen Linienzug herum."""
+    po = pyclipper.PyclipperOffset(2.0, 0.005 * UNITS_PER_MM)
+    path = [(round(x * UNITS_PER_MM), round(y * UNITS_PER_MM)) for x, y in points]
+    po.AddPath(path, pyclipper.JT_ROUND, pyclipper.ET_OPENROUND)
+    return _to_mm(po.Execute(half_width_mm * UNITS_PER_MM))
+
+
 def has_thin_strokes(contours: list[Contour], min_stroke_mm: float) -> bool:
     """
     Prüft per negativem Offset um die halbe Mindeststärke, ob ein Teil verschwindet,
@@ -164,9 +172,9 @@ class CirclePath:
         return self.radius * sin, self.radius * cos, *direction
 
 
-def bend(contours: list[Contour], pivot: float, s: float, path: CirclePath) -> list[Contour]:
+def bend(contours: list[Contour], pivot: float, s: float, path) -> list[Contour]:
     """
-    Setzt ein Glyph auf den Pfad: Der Punkt 'pivot' auf der Grundlinie (y = 0) kommt an die
+    Setzt ein Glyph auf den Pfad (CirclePath oder SampledPath): Der Punkt 'pivot' auf der Grundlinie (y = 0) kommt an die
     Bogenlänge s, das Glyph dreht sich als Ganzes in die Tangente.
     """
     px, py, dx, dy = path.at(s)

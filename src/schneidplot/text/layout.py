@@ -13,11 +13,17 @@ import threading
 from dataclasses import dataclass, field
 
 from schneidplot.plotcore import Polyline
-from schneidplot.text import geometry, outlines
+from schneidplot.text import curves, geometry, outlines
 from schneidplot.text.fonts import FontFace, LoadedFont, load_font
 from schneidplot.text.geometry import Contour
 from schneidplot.text.shaping import shape_line
-from schneidplot.text.spec import ArcArrangement, StampArrangement, StraightArrangement, TextSpec
+from schneidplot.text.spec import (
+    ArcArrangement,
+    BezierArrangement,
+    StampArrangement,
+    StraightArrangement,
+    TextSpec,
+)
 
 WEED_CLEARANCE_MM = 0.5  # Mindestabstand von Entgitter- und Leitlinien zu den Buchstaben
 
@@ -88,7 +94,12 @@ def layout_text(
         font = load_font(face)
         cap = spec.cap_height_mm
         straight = isinstance(spec.arrangement, StraightArrangement)
-        set_block = _set_straight if straight else _set_round
+        if straight:
+            set_block = _set_straight
+        elif isinstance(spec.arrangement, BezierArrangement):
+            set_block = _set_curve
+        else:
+            set_block = _set_round
         block = set_block(spec, _Setter(spec, font, cap, segment_mm, kerning))
         if straight and spec.fit_width_mm and block.contours:
             # Alles skaliert mit der Versalhöhe. Die zweite Runde gleicht nur noch aus,
@@ -98,7 +109,12 @@ def layout_text(
                 cap *= spec.fit_width_mm / (x1 - x0)
                 block = set_block(spec, _Setter(spec, font, cap, segment_mm, kerning))
 
-    guide = [] if straight else [geometry.circle(spec.arrangement.radius_mm, segment_mm)]
+    guide: list[Contour] = []
+    guide_closed = not isinstance(spec.arrangement, BezierArrangement)
+    if not guide_closed:
+        guide = [curves.flatten(spec.arrangement.nodes, segment_mm)]
+    elif not straight:
+        guide = [geometry.circle(spec.arrangement.radius_mm, segment_mm)]
     warnings = list(block.warnings)
     if block.missing:
         chars = " ".join(f"„{c}“" for c in block.missing)
@@ -108,7 +124,7 @@ def layout_text(
             return TextLayout(cap_height_mm=cap, warnings=warnings)
         plotter, closed = _to_plotter(geometry.bounds(guide))
         return TextLayout(
-            guides=[closed(c) for c in guide],
+            guides=[closed(c) if guide_closed else ([plotter(p) for p in c], False) for c in guide],
             anchor=plotter((0.0, 0.0)),
             cap_height_mm=cap,
             warnings=warnings,
@@ -125,11 +141,10 @@ def layout_text(
 
     cut_guides = bool(guide) and spec.cut_guide
     if cut_guides:
-        radius, c = spec.arrangement.radius_mm, WEED_CLEARANCE_MM
-        ring = [geometry.circle(radius + c)]
-        if radius > c:
-            ring.append(geometry.circle(radius - c)[::-1])
-        if geometry.area_hits(block.contours, ring):
+        c = WEED_CLEARANCE_MM
+        # auch der Kreis ist hier ein offener Linienzug, der am Anfangspunkt endet
+        areas = [geometry.line_area(g + g[:1] if guide_closed else g, c) for g in guide]
+        if any(geometry.area_hits(block.contours, a) for a in areas):
             warnings.append(
                 f"Die Leitlinie wird mitgeschnitten und kommt den Buchstaben näher als {_num(c)} mm. "
                 "Bitte den Abstand zur Leitlinie vergrößern."
@@ -151,7 +166,7 @@ def layout_text(
         polylines=[closed(c) for c in block.contours],
         weed_lines=[([plotter(p) for p in line], False) for line in lines],
         frame=closed(frame) if frame else None,
-        guides=[closed(c) for c in guide],
+        guides=[closed(c) if guide_closed else ([plotter(p) for p in c], False) for c in guide],
         cut_guides=cut_guides,
         anchor=plotter((0.0, 0.0)),
         cap_height_mm=cap,
@@ -308,10 +323,42 @@ def _set_round(spec: TextSpec, setter: _Setter) -> _Block:
     return _Block(geometry.union(contours), [], setter.missing, warnings, gap)
 
 
+def _set_curve(spec: TextSpec, setter: _Setter) -> _Block:
+    """Text entlang einer freien Kurve. Weitere Zeilen laufen parallel darunter."""
+    a = spec.arrangement
+    path = curves.samples(a.nodes)
+    if a.side == "right":
+        path = curves.reverse(path)
+    contours: list[Contour] = []
+    warnings: list[str] = []
+    if not path:
+        return _Block([], [], [], ["Die Kurve hat keine Länge."])
+    for i, text in enumerate(_split_lines(spec.text)):
+        glyphs = setter.line(text)
+        ink = geometry.bounds([c for g in glyphs for c in g.contours])
+        if ink is None:
+            continue
+        line = curves.SampledPath(path, a.offset_mm - i * setter.pitch)
+        width = ink[2] - ink[0] + 2 * setter.bold
+        free = line.length - width
+        start = a.start_mm + {"left": 0.0, "center": free / 2, "right": free}[spec.align]
+        if free < -0.01:
+            warnings.append(
+                f"„{text.strip()}“ ist länger als die Kurve ({_num(width)} von {_num(line.length)} mm)."
+            )
+        elif start < -0.01 or start > free + 0.01:
+            warnings.append(f"„{text.strip()}“ ragt über das Ende der Kurve hinaus.")
+        middle = (ink[0] + ink[2]) / 2
+        for g in glyphs:
+            g.contours = geometry.bend(g.contours, g.pivot, g.pivot - middle + start + width / 2, line)
+        contours += [c for w in setter.words(glyphs) for c in w]
+    return _Block(geometry.union(contours), [], setter.missing, warnings)
+
+
 def _weed_lines(spec: TextSpec, block: _Block, box) -> tuple[list[Contour], int]:
     """Waagerechte Linien zwischen Zeilen, senkrechte zwischen Wörtern."""
     if not block.rows or not (spec.weed_lines_rows or spec.weed_lines_words):
-        return [], 0  # auf dem Kreis gibt es keine Entgitterlinien
+        return [], 0  # Entgitterlinien gibt es nur bei geradem Text
     left, bottom, right, top = box
     rows = [r for r in block.rows if r]
     extents = [geometry.bounds([c for w in row for c in w]) for row in rows]
