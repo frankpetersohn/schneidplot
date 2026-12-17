@@ -7,7 +7,6 @@ Jeder Punkt eignet sich als GitHub-Issue. Viele davon taugen auch als Arbeitspak
 - [ ] **Ausrichtung an der Hardware bestätigen:** `examples/test_F.svg` schneiden. Steht das F auf der Folie, von vorn gesehen, richtig herum?
 - [ ] **Programmsymbol** (`packaging/schneidplot.ico`)
 - [ ] **Rückgängig/Wiederholen** (QUndoStack)
-- [ ] **Projekt speichern/laden** (Anordnung mehrerer Motive als JSON)
 - [ ] **Kopien als Raster** (n × m mit Abstand)
 
 ## Schneidqualität
@@ -25,8 +24,9 @@ Jeder Punkt eignet sich als GitHub-Issue. Viele davon taugen auch als Arbeitspak
 
 ## Bedienung
 
-- [ ] Text direkt in SchneidPlot setzen (Schrift → Pfade)
-- [ ] Zuletzt geöffnete Dateien
+- [ ] Text auf Kreis/Bogen und Stempel (Phase 2, siehe [Spec](specs/textfunktion.md))
+- [ ] Text auf freier Bézierkurve (Phase 3)
+- [ ] Text entlang eines SVG-Pfads (Phase 4)
 - [ ] Hilfe-Seite in der Anwendung
 
 ## Langfristig
