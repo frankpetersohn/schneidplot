@@ -23,6 +23,7 @@ PX_TO_MM = 25.4 / 96.0  # svgelements rechnet intern in px (96 dpi)
 # Hilfsfunktionen
 # --------------------------------------------------------------------------- #
 
+
 def bbox(polylines: list[Polyline]) -> tuple[float, float, float, float]:
     xs = [x for pts, _ in polylines for x, _ in pts]
     ys = [y for pts, _ in polylines for _, y in pts]
@@ -38,6 +39,7 @@ def normalize(polylines: list[Polyline]) -> list[Polyline]:
 # --------------------------------------------------------------------------- #
 # SVG
 # --------------------------------------------------------------------------- #
+
 
 def load_svg(path: str, segment_mm: float = 0.5) -> tuple[list[Polyline], list[str]]:
     """
@@ -90,8 +92,9 @@ def load_svg(path: str, segment_mm: float = 0.5) -> tuple[list[Polyline], list[s
             polylines.append((pts, closed))
 
     if text_count:
-        warnings.append(f"{text_count} Textobjekt(e) ignoriert – in Inkscape erst "
-                        f"„Pfad › Objekt in Pfad“ anwenden.")
+        warnings.append(
+            f"{text_count} Textobjekt(e) ignoriert – in Inkscape erst „Pfad › Objekt in Pfad“ anwenden."
+        )
     if not polylines:
         raise ValueError("Keine schneidbaren Pfade in der SVG gefunden.")
     return normalize(polylines), warnings
@@ -163,6 +166,7 @@ def load_hpgl(path: str, step_mm: float = 0.025) -> tuple[list[Polyline], list[s
 # HPGL erzeugen
 # --------------------------------------------------------------------------- #
 
+
 def _with_overcut(pts: list[tuple[float, float]], overcut_mm: float) -> list[tuple[float, float]]:
     """Geschlossene Kontur um 'overcut_mm' entlang der Kontur weiterführen."""
     remaining = overcut_mm
@@ -180,8 +184,9 @@ def _with_overcut(pts: list[tuple[float, float]], overcut_mm: float) -> list[tup
     return out
 
 
-def to_hpgl(polylines: list[Polyline], step_mm: float = 0.025, overcut_mm: float = 1.0,
-            sort_inner_first: bool = True) -> str:
+def to_hpgl(
+    polylines: list[Polyline], step_mm: float = 0.025, overcut_mm: float = 1.0, sort_inner_first: bool = True
+) -> str:
     """Erzeugt MGL-IIc/HP-GL. Koordinaten in mm relativ zum Plotter-Ursprung."""
 
     def area(item: Polyline) -> float:
@@ -217,6 +222,7 @@ def cut_length_mm(polylines: list[Polyline]) -> float:
 # Senden (Windows)
 # --------------------------------------------------------------------------- #
 
+
 def list_printers() -> list[str]:
     if sys.platform != "win32":
         return []
@@ -231,6 +237,7 @@ def list_printers() -> list[str]:
 def send_raw(printer_name: str, data: bytes, job_name: str = "SchneidPlot") -> int:
     """Sendet Bytes unverändert (RAW) an die Windows-Druckerwarteschlange."""
     import win32print
+
     handle = win32print.OpenPrinter(printer_name)
     try:
         win32print.StartDocPrinter(handle, 1, (job_name, None, "RAW"))

@@ -15,6 +15,7 @@ def square(size=10.0, x=0.0, y=0.0):
 
 # --- SVG ------------------------------------------------------------------ #
 
+
 def test_svg_size_in_mm():
     polys, warnings = plotcore.load_svg(str(EXAMPLES / "test_F.svg"))
     x0, y0, x1, y1 = plotcore.bbox(polys)
@@ -48,6 +49,7 @@ def test_svg_curve_segmentation():
 
 
 # --- HPGL erzeugen / einlesen --------------------------------------------- #
+
 
 def test_to_hpgl_units_and_frame():
     h = plotcore.to_hpgl([square(10)], step_mm=0.025, overcut_mm=0)
@@ -89,9 +91,11 @@ def test_cut_length():
 
 def test_svg_arcs_and_ellipse(tmp_path):
     f = tmp_path / "arc.svg"
-    f.write_text('<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">'
-                 '<path d="M5 25 A20 10 0 0 1 45 25 Q25 50 5 25 Z"/>'
-                 '<ellipse cx="25" cy="25" rx="10" ry="5"/></svg>')
+    f.write_text(
+        '<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="50mm" viewBox="0 0 50 50">'
+        '<path d="M5 25 A20 10 0 0 1 45 25 Q25 50 5 25 Z"/>'
+        '<ellipse cx="25" cy="25" rx="10" ry="5"/></svg>'
+    )
     polys, _ = plotcore.load_svg(str(f))
     assert len(polys) == 2
     assert all(closed for _, closed in polys)

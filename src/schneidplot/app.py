@@ -61,6 +61,7 @@ COL_GRID_MAJOR = QColor(0, 0, 0, 55)
 # Ein geladenes Motiv
 # =========================================================================== #
 
+
 class JobItem(QGraphicsPathItem):
     """Ein Motiv (SVG/HPGL). Geometrie lokal in mm, linke untere Ecke = (0,0)."""
 
@@ -82,8 +83,11 @@ class JobItem(QGraphicsPathItem):
         self.setPath(path)
         _, _, self.w, self.h = plotcore.bbox(polylines)
 
-        self.setFlags(QGraphicsItem.ItemIsMovable | QGraphicsItem.ItemIsSelectable
-                      | QGraphicsItem.ItemSendsGeometryChanges)
+        self.setFlags(
+            QGraphicsItem.ItemIsMovable
+            | QGraphicsItem.ItemIsSelectable
+            | QGraphicsItem.ItemSendsGeometryChanges
+        )
         self.setAcceptHoverEvents(True)
         self.setCursor(Qt.SizeAllCursor)
         self.apply_transform()
@@ -94,9 +98,11 @@ class JobItem(QGraphicsPathItem):
         """Skalierung, Spiegelung, Drehung anwenden; linke untere Ecke bleibt bei pos()."""
         # erst skalieren, dann drehen, dann spiegeln (Spiegelachse = Bildschirm-senkrecht,
         # d. h. Plotter-Y wird umgedreht -> auf dem Bildschirm links/rechts gespiegelt)
-        t = (QTransform.fromScale(self.scale_x, self.scale_y)
-             * QTransform().rotate(self.rotation_deg)
-             * QTransform.fromScale(1, -1 if self.mirrored else 1))
+        t = (
+            QTransform.fromScale(self.scale_x, self.scale_y)
+            * QTransform().rotate(self.rotation_deg)
+            * QTransform.fromScale(1, -1 if self.mirrored else 1)
+        )
         r = t.mapRect(QRectF(0, 0, self.w, self.h))
         self.setTransform(t * QTransform.fromTranslate(-r.left(), -r.top()))
         self.update_pen()
@@ -163,6 +169,7 @@ class JobItem(QGraphicsPathItem):
 # =========================================================================== #
 # Ansicht mit Raster, Zoom, Pan
 # =========================================================================== #
+
 
 class PlotView(QGraphicsView):
     view_changed = Signal()
@@ -303,6 +310,7 @@ class PlotView(QGraphicsView):
 # Lineale
 # =========================================================================== #
 
+
 class Ruler(QWidget):
     SIZE = 24
 
@@ -341,8 +349,7 @@ class Ruler(QWidget):
             p.drawLine(self.width() - 1, 0, self.width() - 1, self.height())
 
         vp = self.view.viewport()
-        vals = [self._coord(self.view.mapToScene(x, y))
-                for x, y in ((0, 0), (vp.width(), vp.height()))]
+        vals = [self._coord(self.view.mapToScene(x, y)) for x, y in ((0, 0), (vp.width(), vp.height()))]
         lo, hi = min(vals), max(vals)
 
         ppm = self.view.px_per_mm()
@@ -388,8 +395,10 @@ class Ruler(QWidget):
 # Hauptfenster
 # =========================================================================== #
 
-def spin(lo: float, hi: float, val: float, decimals: int = 1, suffix: str = " mm",
-         step: float = 1.0) -> QDoubleSpinBox:
+
+def spin(
+    lo: float, hi: float, val: float, decimals: int = 1, suffix: str = " mm", step: float = 1.0
+) -> QDoubleSpinBox:
     s = QDoubleSpinBox()
     s.setRange(lo, hi)
     s.setDecimals(decimals)
@@ -401,7 +410,6 @@ def spin(lo: float, hi: float, val: float, decimals: int = 1, suffix: str = " mm
 
 
 class MainWindow(QMainWindow):
-
     def __init__(self):
         super().__init__()
         self.setWindowTitle(f"{APP_NAME} {__version__}")
@@ -421,7 +429,8 @@ class MainWindow(QMainWindow):
         self.update_scene_rect()
         self.statusBar().showMessage("Dateien öffnen (Strg+O) oder hierher ziehen.")
         self.view.mouse_moved.connect(
-            lambda p: self.statusBar().showMessage(f"X {p.x():7.1f} mm   Y {p.y():7.1f} mm"))
+            lambda p: self.statusBar().showMessage(f"X {p.x():7.1f} mm   Y {p.y():7.1f} mm")
+        )
 
     # --- Aufbau ----------------------------------------------------------- #
 
@@ -491,8 +500,11 @@ class MainWindow(QMainWindow):
         f.addRow("Skalierung:", self.in_scale)
         f.addRow("", self.in_keep)
         row = QHBoxLayout()
-        for text, fn in (("↻ 90°", self.rotate_selected), ("⇋ Spiegeln", self.mirror_selected),
-                         ("Duplizieren", self.duplicate_selected)):
+        for text, fn in (
+            ("↻ 90°", self.rotate_selected),
+            ("⇋ Spiegeln", self.mirror_selected),
+            ("Duplizieren", self.duplicate_selected),
+        ):
             b = QPushButton(text)
             b.clicked.connect(fn)
             row.addWidget(b)
@@ -530,8 +542,9 @@ class MainWindow(QMainWindow):
         f = QFormLayout(box)
         self.overcut = spin(0, 10, float(s.value("overcut", 1.0)), 1, " mm", 0.5)
         self.segment = spin(0.05, 5, float(s.value("segment", 0.5)), 2, " mm", 0.1)
-        self.segment.setToolTip("Max. Länge der Linienstücke, in die Kurven zerlegt werden "
-                                "(gilt beim Öffnen von SVG)")
+        self.segment.setToolTip(
+            "Max. Länge der Linienstücke, in die Kurven zerlegt werden (gilt beim Öffnen von SVG)"
+        )
         self.inner_first = QCheckBox("Innen vor außen")
         self.inner_first.setChecked(s.value("inner_first", "true") == "true")
         self.weed = QCheckBox("Entgitterrahmen")
@@ -588,13 +601,15 @@ class MainWindow(QMainWindow):
 
     def _build_actions(self):
         m = self.menuBar().addMenu("&Datei")
-        for text, key, fn in (("Öffnen …", QKeySequence.Open, self.open_files),
-                              ("Alles entfernen", None, self.clear_all),
-                              (None, None, None),
-                              ("Plotten", "Ctrl+P", self.plot),
-                              ("HPGL speichern …", "Ctrl+S", lambda: self.plot(force_file=True)),
-                              (None, None, None),
-                              ("Beenden", QKeySequence.Quit, self.close)):
+        for text, key, fn in (
+            ("Öffnen …", QKeySequence.Open, self.open_files),
+            ("Alles entfernen", None, self.clear_all),
+            (None, None, None),
+            ("Plotten", "Ctrl+P", self.plot),
+            ("HPGL speichern …", "Ctrl+S", lambda: self.plot(force_file=True)),
+            (None, None, None),
+            ("Beenden", QKeySequence.Quit, self.close),
+        ):
             if text is None:
                 m.addSeparator()
                 continue
@@ -605,21 +620,25 @@ class MainWindow(QMainWindow):
             m.addAction(a)
 
         m = self.menuBar().addMenu("&Bearbeiten")
-        for text, key, fn in (("Alles auswählen", QKeySequence.SelectAll, self.select_all),
-                              ("Duplizieren", "Ctrl+D", self.duplicate_selected),
-                              ("90° drehen", "Ctrl+R", self.rotate_selected),
-                              ("Spiegeln", "Ctrl+M", self.mirror_selected),
-                              ("Anordnen (nebeneinander)", "Ctrl+L", self.arrange)):
+        for text, key, fn in (
+            ("Alles auswählen", QKeySequence.SelectAll, self.select_all),
+            ("Duplizieren", "Ctrl+D", self.duplicate_selected),
+            ("90° drehen", "Ctrl+R", self.rotate_selected),
+            ("Spiegeln", "Ctrl+M", self.mirror_selected),
+            ("Anordnen (nebeneinander)", "Ctrl+L", self.arrange),
+        ):
             a = QAction(text, self)
             a.setShortcut(key)
             a.triggered.connect(fn)
             m.addAction(a)
 
         m = self.menuBar().addMenu("&Ansicht")
-        for text, key, fn in (("Material einpassen", "Ctrl+0", lambda: self.view.fit(self.material_rect())),
-                              ("Motive einpassen", "Ctrl+9", self.fit_jobs),
-                              ("Vergrößern", QKeySequence.ZoomIn, lambda: self.view.zoom(1.25)),
-                              ("Verkleinern", QKeySequence.ZoomOut, lambda: self.view.zoom(0.8))):
+        for text, key, fn in (
+            ("Material einpassen", "Ctrl+0", lambda: self.view.fit(self.material_rect())),
+            ("Motive einpassen", "Ctrl+9", self.fit_jobs),
+            ("Vergrößern", QKeySequence.ZoomIn, lambda: self.view.zoom(1.25)),
+            ("Verkleinern", QKeySequence.ZoomOut, lambda: self.view.zoom(0.8)),
+        ):
             a = QAction(text, self)
             a.setShortcut(key)
             a.triggered.connect(fn)
@@ -632,10 +651,12 @@ class MainWindow(QMainWindow):
 
     def show_about(self):
         QMessageBox.about(
-            self, f"Über {APP_NAME}",
+            self,
+            f"Über {APP_NAME}",
             f"<b>{APP_NAME} {__version__}</b><br>"
             "Schneideplotter-Software für den Mimaki CG-60SR (MGL-IIc / HP-GL).<br><br>"
-            "BerufsschulCampus Schwalmstadt")
+            "BerufsschulCampus Schwalmstadt",
+        )
 
     # --- Hilfen ----------------------------------------------------------- #
 
@@ -698,8 +719,11 @@ class MainWindow(QMainWindow):
     def open_files(self):
         start = self.settings.value("last_dir", os.path.expanduser("~"))
         files, _ = QFileDialog.getOpenFileNames(
-            self, "Dateien öffnen", start,
-            "Schneidedateien (*.svg *.hpgl *.plt *.hgl);;SVG (*.svg);;HPGL (*.hpgl *.plt *.hgl)")
+            self,
+            "Dateien öffnen",
+            start,
+            "Schneidedateien (*.svg *.hpgl *.plt *.hgl);;SVG (*.svg);;HPGL (*.hpgl *.plt *.hgl)",
+        )
         if files:
             self.settings.setValue("last_dir", os.path.dirname(files[0]))
             self.load_files(files)
@@ -741,8 +765,11 @@ class MainWindow(QMainWindow):
             event.acceptProposedAction()
 
     def dropEvent(self, event):
-        files = [u.toLocalFile() for u in event.mimeData().urls()
-                 if u.toLocalFile().lower().endswith((".svg", ".hpgl", ".plt", ".hgl"))]
+        files = [
+            u.toLocalFile()
+            for u in event.mimeData().urls()
+            if u.toLocalFile().lower().endswith((".svg", ".hpgl", ".plt", ".hgl"))
+        ]
         if files:
             self.load_files(files)
 
@@ -790,7 +817,12 @@ class MainWindow(QMainWindow):
         new = []
         for j in self.selected_jobs():
             c = self.add_job(j.name, j.polylines, place=False)
-            c.scale_x, c.scale_y, c.rotation_deg, c.mirrored = j.scale_x, j.scale_y, j.rotation_deg, j.mirrored
+            c.scale_x, c.scale_y, c.rotation_deg, c.mirrored = (
+                j.scale_x,
+                j.scale_y,
+                j.rotation_deg,
+                j.mirrored,
+            )
             c.apply_transform()
             _, h = j.size_mm()
             c.setPos(j.pos() + QPointF(0, h + 5))  # links daneben
@@ -871,8 +903,13 @@ class MainWindow(QMainWindow):
         j = sel[0]
         w, h = j.size_mm()
         self._updating = True
-        for widget, val in ((self.in_x, j.pos().x()), (self.in_y, j.pos().y()),
-                            (self.in_w, h), (self.in_h, w), (self.in_scale, j.scale_x * 100)):
+        for widget, val in (
+            (self.in_x, j.pos().x()),
+            (self.in_y, j.pos().y()),
+            (self.in_w, h),
+            (self.in_h, w),
+            (self.in_scale, j.scale_x * 100),
+        ):
             widget.blockSignals(True)
             widget.setValue(val)
             widget.blockSignals(False)
@@ -922,8 +959,10 @@ class MainWindow(QMainWindow):
             return
         polys = [p for j in jobs for p in j.plot_polylines()]
         outside = sum(1 for j in jobs if j.is_outside())
-        text = (f"{len(jobs)} Motiv(e), {len(polys)} Konturen<br>"
-                f"Schnittlänge: {plotcore.cut_length_mm(polys) / 1000:.2f} m")
+        text = (
+            f"{len(jobs)} Motiv(e), {len(polys)} Konturen<br>"
+            f"Schnittlänge: {plotcore.cut_length_mm(polys) / 1000:.2f} m"
+        )
         if outside:
             text += f"<br><span style='color:#c00'><b>{outside} Motiv(e) außerhalb des Materials!</b></span>"
         self.info.setText(text)
@@ -947,36 +986,49 @@ class MainWindow(QMainWindow):
             polylines.append(([(fx0, fy0), (fx1, fy0), (fx1, fy1), (fx0, fy1), (fx0, fy0)], True))
 
         if x0 < -0.01 or y0 < -0.01:
-            QMessageBox.warning(self, APP_NAME,
-                                "Teile liegen links oder unterhalb des Plotter-Ursprungs "
-                                "(negative Koordinaten). Bitte verschieben.")
+            QMessageBox.warning(
+                self,
+                APP_NAME,
+                "Teile liegen links oder unterhalb des Plotter-Ursprungs "
+                "(negative Koordinaten). Bitte verschieben.",
+            )
             return
         if any(j.is_outside() for j in jobs) or x1 > self.mat_w.value() or y1 > self.mat_h.value():
-            if QMessageBox.question(self, APP_NAME, "Teile liegen außerhalb des Materials. "
-                                    "Trotzdem fortfahren?") != QMessageBox.Yes:
+            if (
+                QMessageBox.question(
+                    self, APP_NAME, "Teile liegen außerhalb des Materials. Trotzdem fortfahren?"
+                )
+                != QMessageBox.Yes
+            ):
                 return
 
-        hpgl = plotcore.to_hpgl(polylines, self.step_mm(), self.overcut.value(),
-                                self.inner_first.isChecked())
+        hpgl = plotcore.to_hpgl(polylines, self.step_mm(), self.overcut.value(), self.inner_first.isChecked())
         data = hpgl.encode("ascii")
-        summary = (f"Bereich: {x1 - x0:.1f} × {y1 - y0:.1f} mm "
-                   f"(ab X {x0:.1f} / Y {y0:.1f})\n"
-                   f"Konturen: {len(polylines)}, Schnittlänge {plotcore.cut_length_mm(polylines) / 1000:.2f} m")
+        summary = (
+            f"Bereich: {x1 - x0:.1f} × {y1 - y0:.1f} mm "
+            f"(ab X {x0:.1f} / Y {y0:.1f})\n"
+            f"Konturen: {len(polylines)}, Schnittlänge {plotcore.cut_length_mm(polylines) / 1000:.2f} m"
+        )
 
         printer = self.printer.currentText()
         if force_file or printer == SAVE_TO_FILE or not printer:
-            path, _ = QFileDialog.getSaveFileName(self, "HPGL speichern",
-                                                  self.settings.value("last_dir", ""),
-                                                  "HPGL (*.hpgl *.plt)")
+            path, _ = QFileDialog.getSaveFileName(
+                self, "HPGL speichern", self.settings.value("last_dir", ""), "HPGL (*.hpgl *.plt)"
+            )
             if path:
                 with open(path, "wb") as f:
                     f.write(data)
                 self.statusBar().showMessage(f"Gespeichert: {path} ({len(data)} Bytes)", 8000)
             return
 
-        if QMessageBox.question(self, APP_NAME,
-                                f"An „{printer}“ senden?\n\n{summary}\n\n"
-                                "Plotter im REMOTE-Modus? Ursprung gesetzt?") != QMessageBox.Yes:
+        if (
+            QMessageBox.question(
+                self,
+                APP_NAME,
+                f"An „{printer}“ senden?\n\n{summary}\n\nPlotter im REMOTE-Modus? Ursprung gesetzt?",
+            )
+            != QMessageBox.Yes
+        ):
             return
         try:
             n = plotcore.send_raw(printer, data)
@@ -1009,6 +1061,7 @@ def main():
         # eigenes Taskleisten-Symbol statt "python.exe"
         try:
             import ctypes
+
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SchneidPlot.App")
         except Exception:  # noqa: BLE001
             pass
