@@ -24,5 +24,5 @@ Arial Regular, Versalhöhe 12 mm, Anordnung „Stempel“, oben „BerufsschulCa
 
 ## Ergebnis
 
-Auffälligkeiten: 
+**Rückmeldung von Frank (Dezember 2026):** Tests in Ordnung. Einzelne Messwerte wurden nicht notiert.
 
