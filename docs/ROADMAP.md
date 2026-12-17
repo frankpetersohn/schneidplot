@@ -4,7 +4,6 @@ Jeder Punkt eignet sich als GitHub-Issue. Viele davon taugen auch als Arbeitspak
 
 ## Als Nächstes
 
-- [ ] **Ausrichtung an der Hardware bestätigen:** `examples/test_F.svg` schneiden. Steht das F auf der Folie, von vorn gesehen, richtig herum?
 - [ ] **Programmsymbol** (`packaging/schneidplot.ico`)
 - [ ] **Rückgängig/Wiederholen** (QUndoStack)
 - [ ] **Kopien als Raster** (n × m mit Abstand)

@@ -38,7 +38,7 @@ GUI-Tests ohne Bildschirm (Linux/CI): `QT_QPA_PLATFORM=offscreen`. Modale Dialog
 
 - **Einheiten:** intern immer **mm** (float). Plotter-Einheiten erst in `plotcore.to_hpgl()` mit der Schrittweite umrechnen.
 - **Koordinatensystem = Plotter:** Ursprung **unten rechts** (von vorn gesehen). **X = Vorschub** (auf dem Bildschirm nach oben), **Y = Wagen/quer** (nach links). Die Scene-Koordinaten in Qt *sind* Plotterkoordinaten. Die Drehung passiert nur über die View-Transformation `QTransform(0, -s, -s, 0, 0, 0)`.
-- **SVG-Import:** SVG rechts → Plotter −Y, SVG unten → Plotter −X. Danach normalisieren (linke untere Ecke der Bounding Box = 0,0). So steht ein Motiv auf dem Bildschirm richtig herum. Ob es auch richtig herum aus dem Plotter kommt, muss noch gezielt mit `examples/test_F.svg` geprüft werden (siehe Roadmap).
+- **SVG-Import:** SVG rechts → Plotter −Y, SVG unten → Plotter −X. Danach normalisieren (linke untere Ecke der Bounding Box = 0,0). So steht ein Motiv auf dem Bildschirm richtig herum. So kommt es auch aus dem Plotter (Hardwaretest Dezember 2026).
 - **Polylinie** = `(list[(x_mm, y_mm)], geschlossen: bool)`. Kurven werden beim Import segmentiert.
 - **Plotter-Einstellungen** (Druck, Geschwindigkeit, Messer-Offset) kommen vom Gerät. Die Software sendet keine `VS`/`FS`-Befehle.
 - **Textfelder:** Versalhöhe am „H“ gemessen. Änderungen nur über `TextItem.set_spec()`. Spiegelschrift ist `mirrored` am Element, nicht in der `TextSpec`. Entscheidungen stehen in `docs/specs/textfunktion.md`.

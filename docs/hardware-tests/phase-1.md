@@ -53,5 +53,5 @@ Ein Wort in einer verbundenen Schreibschrift, z. B. „Willkommen“ in Segoe Sc
 
 ## Ergebnis
 
-Auffälligkeiten: 
+**Rückmeldung von Frank (Dezember 2026):** Test erfolgreich, der Plot wird wie in der Software dargestellt ausgeführt. Einzelne Messwerte wurden nicht notiert.
 
