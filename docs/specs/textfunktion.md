@@ -200,4 +200,10 @@ Diese Punkte gehen den Angaben oben vor.
 - **Spiegelschrift** ist derselbe Zustand wie „Spiegeln“ am Element.
 - **Entgitterlinien** halten mindestens 0,5 mm Abstand zu jeder Kontur.
 
-Vor Phase 2 zu klären: Bedeutung des Mittenwinkels (Lage der Textmitte oder Öffnungswinkel) und ob beide Stempeltexte im selben Ringband liegen.
+### Entscheidungen zu Phase 2 (17.12.2026)
+
+- **Mittenwinkel** = Lage der Textmitte auf dem Kreis (0° = oben, im Uhrzeigersinn). Die Buchstabenabstände ändern sich dadurch nicht.
+- **Stempel:** Beide Texte füllen dasselbe Ringband. Es beginnt am Radius der Leitlinie plus Linienabstand.
+- **Abstand zwischen den Texten** = Mindestabstand. Das Panel zeigt die tatsächliche Lücke und warnt, wenn sie kleiner ist.
+- **Auf dem Kreis nicht verfügbar:** Entgitterlinien, Ausrichtung und Einpassbreite. Der Entgitterrahmen bleibt rechteckig.
+- Phase 2 begann auf Franks Wunsch vor dem Hardwaretest von Phase 1.

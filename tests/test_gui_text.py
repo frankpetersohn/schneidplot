@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 
 from schneidplot import plotcore
 from schneidplot.gui.font_dialog import FontDialog, FontModel
-from schneidplot.text.spec import FontRef
+from schneidplot.text.spec import ArcArrangement, FontRef, StampArrangement
 
 SQUARE = [([(0, 0), (10, 0), (10, 20), (0, 20), (0, 0)], True)]
 
@@ -294,3 +294,92 @@ def test_font_dialog(window):
     assert window.settings.value("font_recent") in ("Fira Sans", ["Fira Sans"])
     dialog.search.setText("gibt es nicht")
     assert dialog.family() == ""
+
+
+# --- Kreis und Stempel ---------------------------------------------------- #
+
+
+def choose(combo, value):
+    combo.setCurrentIndex(combo.findData(value))
+
+
+def test_switch_to_arc_and_stamp(window, text, save_path):
+    p = window.text_panel
+    center = text.rect_mm().center()
+    choose(p.arrangement, "arc")
+    p.flush()
+    assert text.spec.arrangement == ArcArrangement()
+    moved = text.rect_mm().center() - center
+    assert (moved.x(), moved.y()) == pytest.approx((0, 0), abs=0.001)
+    assert p.radius.isVisibleTo(p) and not p.align.isVisibleTo(p) and not p.bottom_text.isVisibleTo(p)
+
+    choose(p.side, "inside")
+    assert p.angle.value() == 180  # innen liest man unten
+    p.flush()
+    choose(p.arrangement, "stamp")
+    p.bottom_text.setPlainText("unten")
+    p.cut_guide.setChecked(True)
+    p.offset.setValue(5)
+    p.flush()
+    assert text.spec.arrangement == StampArrangement(bottom_text="unten", offset_mm=5)
+    assert window.job_list.item(0).text() == "Text / unten"
+    assert p.gap_result.isVisibleTo(p)
+    window.view.grab()
+    count = len(text.polylines)
+    p.pos_x.setValue(200)
+    export(window, save_path)
+    assert len(plotcore.load_hpgl(str(save_path))[0]) == count
+
+
+def test_center_is_the_handle(window, text):
+    p = window.text_panel
+    choose(p.arrangement, "arc")
+    p.flush()
+    p.pos_x.setValue(200)
+    p.pos_y.setValue(210)
+    c = text.anchor_scene()
+    assert (c.x(), c.y()) == pytest.approx((200, 210), abs=0.001)
+    p.radius.setValue(70)
+    p.flush()
+    c = text.anchor_scene()
+    assert (c.x(), c.y()) == pytest.approx((200, 210), abs=0.001)  # Mittelpunkt bleibt liegen
+    assert not text.rect_mm().contains(c)
+    assert window.scene.itemAt(c, window.view.transform()) is text  # trotzdem anfassbar
+
+    window.snap.setChecked(True)
+    text.setPos(text.pos() + QPointF(3, 4))
+    c = text.anchor_scene()
+    assert (c.x(), c.y()) == pytest.approx((200, 210), abs=0.001)  # rastet mit der Mitte ein
+
+
+def test_arrangement_values_do_not_leak(window, text):
+    p = window.text_panel
+    choose(p.arrangement, "stamp")
+    p.bottom_text.setPlainText("geheim")
+    p.radius.setValue(99)
+    p.flush()
+    other = window.create_text(QPointF(50, 300))
+    choose(p.arrangement, "stamp")
+    p.flush()
+    assert other.spec.arrangement == StampArrangement()
+
+
+def test_round_project_roundtrip(window, text, tmp_path, save_path):
+    p = window.text_panel
+    choose(p.arrangement, "stamp")
+    p.bottom_text.setPlainText("Ä\nb")
+    p.flush()
+    p.pos_x.setValue(200)
+    before = export(window, save_path)
+    path = tmp_path / "p.schneidplot"
+    window._save_to(str(path))
+    window.open_project(str(path))
+    assert export(window, save_path) == before
+
+
+def test_empty_round_text(window, text):
+    choose(window.text_panel.arrangement, "arc")
+    type_text(window, "")
+    window.view.grab()
+    assert text.polylines == []
+    assert text.size_mm() == pytest.approx((100, 100), abs=0.05)

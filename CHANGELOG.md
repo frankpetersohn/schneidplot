@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Text direkt setzen:** alle installierten Schriften und ein eigener Schriftordner, Versalhöhe in mm, mehrzeilig, Ausrichtung, Zeilenabstand, Laufweite, Einpassen auf eine Breite, künstlich fett und kursiv
+- **Text auf Kreisbogen und als Stempel**, Leitlinie wahlweise mitschneiden
 - Überlappende Buchstaben werden zu einer Kontur verschmolzen
 - Schriftauswahl mit Vorschau, Suche und Favoriten
 - Entgitterrahmen und Entgitterlinien je Textfeld, Spiegelschrift mit Nachfrage, Warnung bei zu kleiner Schrift oder zu dünnen Strichen

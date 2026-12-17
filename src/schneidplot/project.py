@@ -16,7 +16,7 @@ from schneidplot import __version__
 from schneidplot.plotcore import Polyline
 from schneidplot.text.spec import TextSpec
 
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2  # 2: Text auf Kreisbogen und Stempel
 SUFFIX = ".schneidplot"
 
 

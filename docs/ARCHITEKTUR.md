@@ -33,7 +33,7 @@
 | `fonts.py` | Schriftindex mit Cache (`%LOCALAPPDATA%\SchneidPlot\fonts.json`), geladene Schriften, gemessene Versalhöhe |
 | `shaping.py` | HarfBuzz: Zeichen → Glyphen mit Kerning, Ligaturen und Laufweite |
 | `outlines.py` | Glyphen-Umrisse, Kurven in Linienstücke (höchstens `segment_mm` lang und 0,02 mm neben der Kurve) |
-| `geometry.py` | pyclipper: verschmelzen, Offset, Prüfung auf dünne Striche |
+| `geometry.py` | pyclipper: verschmelzen, Offset, Prüfung auf dünne Striche. `CirclePath` und `bend()` setzen Glyphen auf einen Kreis. |
 | `layout.py` | `layout_text()`: Zeilen setzen, ausrichten, einpassen, Entgitterlinien, Warnungen, Drehung in Plotterachsen |
 
 **`project.py` (ohne Qt).** Liest und schreibt `.schneidplot`-Dateien (JSON). `format_version` steigt mit jeder Änderung am Format. Neuere Versionen weist die Software mit einer Meldung ab.

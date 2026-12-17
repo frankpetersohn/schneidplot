@@ -81,3 +81,9 @@ def test_invalid_items(item):
     data = json.loads(json.dumps({"format_version": 1, "items": [item]}))
     with pytest.raises(pr.ProjectError):
         pr.from_dict(data)
+
+
+def test_reads_version_1():
+    spec = {"text": "A", "font": {"family": "X"}, "arrangement": {"type": "straight"}}
+    project = pr.from_dict({"format_version": 1, "items": [{"type": "text", "spec": spec}]})
+    assert project.items[0].spec.text == "A"
