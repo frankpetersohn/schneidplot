@@ -71,3 +71,7 @@ Dabei ist `s` die Zoomstufe in px/mm. Deshalb sind in der Oberfläche einige Din
 ## Einstellungen
 
 QSettings unter `SchneidPlot/SchneidPlot` (Windows: Registry, HKCU\Software\SchneidPlot). Gespeichert werden Material, Raster, Schneid-Optionen, Schrittweite, der zuletzt gewählte Drucker, zuletzt geöffnete Projekte, Warngrenzen und eigener Schriftordner für Texte sowie Schriftfavoriten.
+
+## Threads und Garbage Collector
+
+Pythons Garbage Collector läuft in dem Thread, der ihn gerade auslöst. In einem Hintergrund-Thread zerstört er dabei auch Qt-Objekte, und das Programm stürzt ab. Deshalb pausiert er, solange `MainWindow._start_font_scan()` die Schriften einliest. Weitere Python-Threads brauchen dieselbe Vorsicht.

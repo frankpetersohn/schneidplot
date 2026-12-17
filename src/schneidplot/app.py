@@ -14,13 +14,14 @@ Start:  schneidplot [dateien ...]   bzw.   python -m schneidplot [dateien ...]
 
 from __future__ import annotations
 
+import gc
 import math
 import os
 import sys
 import threading
 from dataclasses import replace
 
-from PySide6.QtCore import QLibraryInfo, QPointF, QRectF, QSettings, Qt, QTranslator, Signal
+from PySide6.QtCore import QLibraryInfo, QPointF, QRectF, QSettings, Qt, QTimer, QTranslator, Signal
 from PySide6.QtGui import QAction, QActionGroup, QColor, QFont, QKeySequence, QPainter, QPen, QTransform
 from PySide6.QtWidgets import (
     QApplication,
@@ -380,6 +381,10 @@ class MainWindow(QMainWindow):
         self._updating = False
 
         self.curve_editor: CurveEditor | None = None
+        self._font_thread: threading.Thread | None = None
+        self._font_timer = QTimer(self)
+        self._font_timer.setInterval(50)
+        self._font_timer.timeout.connect(self._check_font_scan)
         self._start_font_scan()
         self.scene = QGraphicsScene()
         self.view = PlotView(self.scene, self)
@@ -733,20 +738,39 @@ class MainWindow(QMainWindow):
     # --- Text ------------------------------------------------------------- #
 
     def _start_font_scan(self) -> None:
-        """Schriften im Hintergrund einlesen, damit das Fenster sofort da ist."""
+        """
+        Schriften im Hintergrund einlesen, damit das Fenster sofort da ist.
+
+        Solange pausiert Pythons Garbage Collector. Er läuft in dem Thread, der ihn gerade
+        auslöst, und würde sonst Qt-Objekte im falschen Thread zerstören (Absturz).
+        Einschalten darf ihn nur der Hauptthread, wenn das Einlesen beendet ist.
+        """
         dirs = text_fonts.system_font_dirs()
         if own := str(self.settings.value("font_dir", "") or ""):
             dirs.append(own)
         self._fonts = text_fonts.FontIndex(dirs)
         self._font_thread = threading.Thread(target=self._fonts.scan, daemon=True)
+        gc.disable()
         self._font_thread.start()
+        self._font_timer.start()
+
+    def _check_font_scan(self) -> None:
+        if self._font_thread is None or not self._font_thread.is_alive():
+            self._finish_font_scan()
+
+    def _finish_font_scan(self) -> None:
+        """Wartet auf das Ende des Einlesens und schaltet den Garbage Collector wieder ein."""
+        self._font_timer.stop()
+        if self._font_thread is not None:
+            self._font_thread.join()
+            self._font_thread = None
+            gc.enable()
 
     def fonts(self) -> text_fonts.FontIndex:
         """Der Schriftindex. Wartet, falls er noch aufgebaut wird."""
         if self._font_thread is not None:
             QApplication.setOverrideCursor(Qt.WaitCursor)
-            self._font_thread.join()
-            self._font_thread = None
+            self._finish_font_scan()
             QApplication.restoreOverrideCursor()
         return self._fonts
 

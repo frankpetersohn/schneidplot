@@ -62,6 +62,7 @@ def window(tmp_path, monkeypatch, dialogs):
     w.show()
     yield w
     dialogs.answer = QMessageBox.Discard
+    w.fonts()  # Einlesen beenden, sonst bleibt der Garbage Collector pausiert
     w.close()
     w.deleteLater()
     qapp.processEvents()
