@@ -47,6 +47,10 @@ class TextPanel(QGroupBox):
         self.text.setFixedHeight(76)
         self.text.setTabChangesFocus(True)
         f.addRow(self.text)
+        self.hints = QLabel()
+        self.hints.setWordWrap(True)
+        self.hints.setStyleSheet("color:#b00000;")
+        f.addRow(self.hints)
 
         self.font_btn = QPushButton()
         self.font_btn.setToolTip("Schrift auswählen")
@@ -111,10 +115,6 @@ class TextPanel(QGroupBox):
             buttons.addWidget(b)
         f.addRow(buttons)
 
-        self.hints = QLabel()
-        self.hints.setWordWrap(True)
-        self.hints.setStyleSheet("color:#b00000;")
-        f.addRow(self.hints)
         info = QLabel("Überlappende Buchstaben werden immer zu einer Kontur verschmolzen.")
         info.setWordWrap(True)
         info.setStyleSheet("color:#666;")

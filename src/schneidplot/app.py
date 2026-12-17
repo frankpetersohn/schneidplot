@@ -1166,12 +1166,10 @@ class MainWindow(QMainWindow):
         if not jobs:
             self.info.setText("Keine Motive geladen.")
             return
-        polys = [p for j in jobs for p in j.plot_polylines()]
+        count = sum(len(j.polylines) for j in jobs)
+        length = sum(j.cut_length_mm() for j in jobs)
         outside = sum(1 for j in jobs if j.is_outside())
-        text = (
-            f"{len(jobs)} Motiv(e), {len(polys)} Konturen<br>"
-            f"Schnittlänge: {plotcore.cut_length_mm(polys) / 1000:.2f} m"
-        )
+        text = f"{len(jobs)} Motiv(e), {count} Konturen<br>Schnittlänge: {length / 1000:.2f} m"
         if outside:
             text += f"<br><span style='color:#c00'><b>{outside} Motiv(e) außerhalb des Materials!</b></span>"
         self.info.setText(text)

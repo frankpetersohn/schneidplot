@@ -136,6 +136,7 @@ def _set_block(spec: TextSpec, font: LoadedFont, cap: float, segment_mm: float, 
 
     rows: list[list[list[Contour]]] = []
     missing: list[str] = []
+    shapes: dict[str, list[Contour]] = {}  # jeden Buchstaben nur einmal zerlegen
     text = spec.text.replace("\r\n", "\n").replace("\r", "\n").replace("\t", "    ")
     for number, line in enumerate(text.split("\n")):
         glyphs, absent = shape_line(font, line, kerning=kerning, tracking_units=tracking)
@@ -144,15 +145,12 @@ def _set_block(spec: TextSpec, font: LoadedFont, cap: float, segment_mm: float, 
         words: dict[int, list[Contour]] = {}
         extra = 0.0  # zusätzlicher Vorschub durch künstlich fett
         for g in glyphs:
-            contours = outlines.glyph_contours(
-                font,
-                g.name,
-                scale,
-                g.x * scale + extra,
-                baseline + g.y * scale,
-                shear=shear,
-                segment_mm=segment_mm,
-            )
+            if g.name not in shapes:
+                shapes[g.name] = outlines.glyph_contours(
+                    font, g.name, scale, shear=shear, segment_mm=segment_mm
+                )
+            dx, dy = g.x * scale + extra, baseline + g.y * scale
+            contours = [[(x + dx, y + dy) for x, y in c] for c in shapes[g.name]]
             if g.advance:
                 extra += 2 * bold
             if contours:

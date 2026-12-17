@@ -94,7 +94,9 @@ def has_thin_strokes(contours: list[Contour], min_stroke_mm: float) -> bool:
     half = min_stroke_mm / 2
     if half <= 0:
         return False
-    for part in components(contours):
+    # Für die Prüfung reicht eine gröbere Kontur, das spart bei rauen Schriften viel Zeit
+    coarse = pyclipper.CleanPolygons(_to_int(contours), 0.05 * min_stroke_mm * UNITS_PER_MM)
+    for part in components(_to_mm(coarse)):
         inner = offset(part, -half)
         if len(components(inner)) != 1:
             return True

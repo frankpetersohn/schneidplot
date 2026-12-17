@@ -15,16 +15,16 @@ BOLD_OFFSET = 0.03  # künstlich fett: Offset je Seite, Anteil an der Versalhöh
 
 
 class _FlattenPen(BasePen):
-    def __init__(self, glyph_set, scale: float, dx: float, dy: float, shear: float, segment_mm: float):
+    def __init__(self, glyph_set, scale: float, shear: float, segment_mm: float):
         super().__init__(glyph_set)
         self.contours: list[Contour] = []
-        self._scale, self._dx, self._dy, self._shear = scale, dx, dy, shear
+        self._scale, self._shear = scale, shear
         self._segment = segment_mm
         self._current: Contour = []
 
     def _map(self, p) -> tuple[float, float]:
         y = p[1] * self._scale
-        return p[0] * self._scale + y * self._shear + self._dx, y + self._dy
+        return p[0] * self._scale + y * self._shear, y
 
     def _moveTo(self, p):
         self._finish()
@@ -86,13 +86,11 @@ def glyph_contours(
     font: LoadedFont,
     name: str,
     scale: float,
-    dx: float = 0.0,
-    dy: float = 0.0,
     *,
     shear: float = 0.0,
     segment_mm: float = 0.5,
 ) -> list[Contour]:
-    """Umriss eines Glyphs, skaliert (mm je Schrifteinheit) und verschoben (mm)."""
-    pen = _FlattenPen(font.glyph_set, scale, dx, dy, shear, segment_mm)
+    """Umriss eines Glyphs, skaliert (mm je Schrifteinheit)."""
+    pen = _FlattenPen(font.glyph_set, scale, shear, segment_mm)
     font.glyph_set[name].draw(pen)
     return pen.contours

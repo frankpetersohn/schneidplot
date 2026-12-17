@@ -46,6 +46,7 @@ class PlotItem(QGraphicsPathItem):
         self.mirrored = False
         self._snap = True
         self._weed_path = QPainterPath()
+        self._cut_length: float | None = None
 
         self.setFlags(
             QGraphicsItem.ItemIsMovable
@@ -95,6 +96,7 @@ class PlotItem(QGraphicsPathItem):
         )
         r = t.mapRect(self.local_rect())
         self.setTransform(t * QTransform.fromTranslate(-r.left(), -r.top()))
+        self._cut_length = None
         self.update_pen()
 
     def local_rect(self) -> QRectF:
@@ -111,6 +113,12 @@ class PlotItem(QGraphicsPathItem):
     def plot_polylines(self) -> list[plotcore.Polyline]:
         t = self.sceneTransform()
         return [([t.map(x, y) for x, y in pts], closed) for pts, closed in self.polylines]
+
+    def cut_length_mm(self) -> float:
+        """Schnittlänge, zwischengespeichert, weil sie sich beim Verschieben nicht ändert."""
+        if self._cut_length is None:
+            self._cut_length = plotcore.cut_length_mm(self.plot_polylines())
+        return self._cut_length
 
     def is_outside(self) -> bool:
         return not self.window.material_rect().contains(self.rect_mm().adjusted(0.01, 0.01, -0.01, -0.01))
