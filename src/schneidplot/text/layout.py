@@ -71,7 +71,7 @@ class _Glyph:
     """Glyph einer geraden Zeile mit Grundlinie y = 0."""
 
     word: int
-    pivot: float  # Mitte des Vorschubs, darum dreht es sich auf einem Pfad
+    pivot: float  # Mitte des Vorschubs ohne Laufweite, darum dreht es sich auf einem Pfad
     contours: list[Contour]
 
 
@@ -206,7 +206,8 @@ class _Setter:
                 )
             dx, dy = g.x * self.scale + extra, g.y * self.scale + self.bold
             if g.advance:  # Akzente ohne eigenen Vorschub drehen sich mit dem Grundzeichen
-                pivot = dx + g.advance * self.scale / 2
+                # ohne Laufweite, sonst läge der Drehpunkt neben dem Buchstaben
+                pivot = dx + (g.advance - self.tracking) * self.scale / 2
                 extra += 2 * self.bold
             contours = [[(x + dx, y + dy) for x, y in c] for c in self._shapes[g.name]]
             if contours:
