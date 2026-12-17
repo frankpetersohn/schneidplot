@@ -38,6 +38,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QScrollArea,
@@ -47,9 +48,9 @@ from PySide6.QtWidgets import (
 )
 
 from schneidplot import __version__, plotcore
-from schneidplot.gui.curve_editor import CurveDrawing, CurveEditor
+from schneidplot.gui.curve_editor import CurveDrawing, CurveEditor, StartHandle
 from schneidplot.gui.font_dialog import read_list
-from schneidplot.gui.items import COL_WEED, JobItem, PlotItem
+from schneidplot.gui.items import COL_WEED, JobItem, PlotItem, to_path
 from schneidplot.gui.text_item import TextItem
 from schneidplot.gui.text_panel import TextPanel
 from schneidplot.gui.text_settings import TextSettingsDialog, read_limits
@@ -66,9 +67,10 @@ from schneidplot.project import (
     load_project,
     save_project,
 )
+from schneidplot.text import curves
 from schneidplot.text import fonts as text_fonts
 from schneidplot.text.layout import Limits
-from schneidplot.text.spec import BezierArrangement, FontRef, TextSpec
+from schneidplot.text.spec import BezierArrangement, FontRef, PathArrangement, TextSpec
 
 APP_NAME = "SchneidPlot"
 SAVE_TO_FILE = "– Als HPGL-Datei speichern –"
@@ -104,6 +106,7 @@ class PlotView(QGraphicsView):
         self._pan_start = None
         self.text_tool = False
         self.drawing: CurveDrawing | None = None  # Kurve, die gerade gezeichnet wird
+        self.highlight: plotcore.Polyline | None = None  # Kontur, für die das Kontextmenü offen ist
         # Sicht von vorn auf den Plotter (wie FineCut):
         # Ursprung unten rechts, X (Vorschub) nach oben, Y (Wagen) nach links
         self.setTransform(QTransform(0, -3, -3, 0, 0, 0))  # 3 px/mm
@@ -192,6 +195,12 @@ class PlotView(QGraphicsView):
             painter.drawRect(frame)
         if self.drawing is not None:
             self.drawing.paint(painter)
+        if self.highlight is not None:
+            pen = QPen(QColor(230, 0, 120), 4)
+            pen.setCosmetic(True)
+            painter.setPen(pen)
+            painter.setBrush(Qt.NoBrush)
+            painter.drawPath(to_path([self.highlight]))
         # Plotter-Ursprung markieren
         s = 8 / self.px_per_mm()
         pen = QPen(QColor(200, 0, 0), 2)
@@ -220,6 +229,20 @@ class PlotView(QGraphicsView):
             self.window.create_text(self.mapToScene(event.position().toPoint()))
             return
         super().mousePressEvent(event)
+
+    def contextMenuEvent(self, event):
+        if self.drawing is not None or self.text_tool:
+            return
+        job = next((i for i in self.items(event.pos()) if isinstance(i, JobItem)), None)
+        if job is None:
+            return
+        menu, self.highlight = self.window.job_menu(job, self.mapToScene(event.pos()))
+        self.viewport().update()
+        try:
+            menu.exec(event.globalPos())
+        finally:
+            self.highlight = None
+            self.viewport().update()
 
     def mouseDoubleClickEvent(self, event):
         if self.drawing is None:
@@ -380,7 +403,7 @@ class MainWindow(QMainWindow):
         self.settings = QSettings("SchneidPlot", APP_NAME)
         self._updating = False
 
-        self.curve_editor: CurveEditor | None = None
+        self.curve_editor: CurveEditor | StartHandle | None = None
         self._font_thread: threading.Thread | None = None
         self._font_timer = QTimer(self)
         self._font_timer.setInterval(50)
@@ -781,16 +804,22 @@ class MainWindow(QMainWindow):
         self.text_panel.flush()
 
     def _update_curve_editor(self, item: TextItem | None) -> None:
-        """Knoten und Anfasser zeigen, solange genau ein Text auf einer Kurve gewählt ist."""
-        wanted = item is not None and isinstance(item.spec.arrangement, BezierArrangement)
+        """Anfasser oder Startpunkt zeigen, solange genau ein Text auf einer Kurve gewählt ist."""
+        wanted = None
+        if item is not None:
+            a = item.spec.arrangement
+            if isinstance(a, BezierArrangement):
+                wanted = CurveEditor
+            elif isinstance(a, PathArrangement) and a.closed:
+                wanted = StartHandle
         editor = self.curve_editor
-        if editor is not None and (not wanted or editor.item is not item):
+        if editor is not None and (type(editor) is not wanted or editor.item is not item):
             self.curve_editor = None
             editor.flush()
             self.scene.removeItem(editor)
             editor = None
         if wanted and editor is None:
-            self.curve_editor = CurveEditor(item, self)
+            self.curve_editor = wanted(item, self)
             self.scene.addItem(self.curve_editor)
         elif wanted:
             editor.sync()
@@ -814,22 +843,89 @@ class MainWindow(QMainWindow):
     def text_items(self) -> list[TextItem]:
         return [j for j in self.jobs() if isinstance(j, TextItem)]
 
-    def create_text(self, pos: QPointF) -> TextItem | None:
-        """Neues Textfeld, 'pos' wird der Anfang der Grundlinie."""
-        self.select_action.trigger()
-        self.flush_edits()
+    def _new_text_font(self) -> FontRef | None:
+        """Zuletzt verwendete Schrift oder ein Ersatz."""
         s = self.settings
         ref = FontRef(str(s.value("text_family", "Arial")), str(s.value("text_style", "Regular")))
         face = self.fonts().find(ref) or self.fonts().substitute(ref)
         if face is None:
             QMessageBox.warning(self, APP_NAME, "Es wurden keine Schriften gefunden.")
             return None
-        pos = self.snap_point(pos)
-        item = TextItem(TextSpec("Text", face.ref()), self)
-        item.place_anchor(pos)
+        return face.ref()
+
+    def create_text(self, pos: QPointF) -> TextItem | None:
+        """Neues Textfeld, 'pos' wird der Anfang der Grundlinie."""
+        self.select_action.trigger()
+        self.flush_edits()
+        font = self._new_text_font()
+        if font is None:
+            return None
+        return self._add_text(TextSpec("Text", font), self.snap_point(pos))
+
+    def _add_text(self, spec: TextSpec, anchor: QPointF) -> TextItem:
+        item = TextItem(spec, self)
+        item.place_anchor(anchor)
         self.add_item(item)
         self.edit_text(item)
         self.text_panel.text.selectAll()
+        return item
+
+    def job_menu(self, job: JobItem, pos: QPointF) -> tuple[QMenu, plotcore.Polyline]:
+        """Kontextmenü eines Motivs und die Kontur, die 'pos' am nächsten liegt."""
+        contours = job.plot_polylines()
+        index = min(
+            range(len(contours)),
+            key=lambda i: curves.nearest_on_polyline(contours[i][0], False, pos.x(), pos.y())[1],
+        )
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        name = "Als Textpfad verwenden"
+        if len(contours) > 1:
+            name = "Markierte Kontur als Textpfad verwenden"
+        menu.addAction(name).triggered.connect(lambda: self.use_as_text_path(job, index))
+        return menu, contours[index]
+
+    def use_as_text_path(self, job: JobItem, index: int) -> TextItem | None:
+        """Eine Kontur des Motivs wird zur Leitlinie eines neuen Textfelds. Der Rest bleibt liegen."""
+        self.flush_edits()
+        contour, closed = job.plot_polylines()[index]
+        if closed and math.dist(contour[0], contour[-1]) < 1e-6:
+            contour = contour[:-1]
+        closed = closed and len(contour) > 2
+        if len(contour) < 2 or plotcore.cut_length_mm([(contour, False)]) < 1:
+            QMessageBox.information(self, APP_NAME, "Diese Kontur ist zu kurz für einen Text.")
+            return None
+        font = self._new_text_font()
+        if font is None:
+            return None
+
+        # offene Pfade von links nach rechts, geschlossene im Uhrzeigersinn (Bildschirm: rechts = -Y)
+        points = [(-y, x) for x, y in contour]
+        if closed:
+            points = curves.clockwise(points)
+        elif points[0][0] > points[-1][0]:
+            points.reverse()
+        ox, oy = points[0]
+        points = tuple((round(x - ox, 4), round(y - oy, 4)) for x, y in points)
+        start = round(curves.crossing(points, top=True), 1) if closed else 0.0
+        spec = TextSpec(
+            "Text",
+            font,
+            align="center" if closed else "left",
+            arrangement=PathArrangement(points, closed, start_mm=start),
+        )
+
+        rest = [p for i, p in enumerate(job.polylines) if i != index]
+        if rest:
+            before = job.mapToScene(QPointF(*rest[0][0][0]))
+            job.set_geometry(plotcore.normalize(rest))
+            job.place(job.pos() + before - job.mapToScene(QPointF(*job.polylines[0][0][0])))
+        else:
+            self._remove(job)
+        item = self._add_text(spec, QPointF(oy, -ox))
+        self.statusBar().showMessage(
+            "Die Kontur ist jetzt Leitlinie. Geschnitten wird sie nur mit „Leitlinie mitschneiden“.", 12000
+        )
         return item
 
     def edit_text(self, item: TextItem) -> None:

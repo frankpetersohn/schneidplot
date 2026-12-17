@@ -87,6 +87,28 @@ class BezierArrangement:
             raise ValueError(f"Unbekannte Seite: {self.side!r}")
 
 
+@dataclass(frozen=True)
+class PathArrangement:
+    """
+    Text entlang einer Kontur aus einem Motiv. Punkte im Textsystem relativ zum
+    Ausrichtungspunkt, bei geschlossenen Pfaden im Uhrzeigersinn und ohne doppelten Endpunkt.
+    """
+
+    points: tuple[tuple[float, float], ...]
+    closed: bool = False
+    type: str = "path"
+    side: str = "left"  # bei geschlossenen Pfaden "left" = außen, "right" = innen
+    # Offen: verschiebt den Text. Geschlossen: Startpunkt, gemessen entlang der Leitlinie.
+    start_mm: float = 0.0
+    offset_mm: float = 0.0
+
+    def __post_init__(self):
+        if len(self.points) < (3 if self.closed else 2):
+            raise ValueError("Der Pfad hat zu wenige Punkte.")
+        if self.side not in CURVE_SIDES:
+            raise ValueError(f"Unbekannte Seite: {self.side!r}")
+
+
 SIDES = ("outside", "inside")
 CURVE_SIDES = ("left", "right")
 
@@ -96,12 +118,13 @@ def _check_radius(radius: float) -> None:
         raise ValueError("Der Radius muss größer als 0 sein.")
 
 
-Arrangement = StraightArrangement | ArcArrangement | StampArrangement | BezierArrangement
+Arrangement = StraightArrangement | ArcArrangement | StampArrangement | BezierArrangement | PathArrangement
 ARRANGEMENTS = {
     "straight": StraightArrangement,
     "arc": ArcArrangement,
     "stamp": StampArrangement,
     "bezier": BezierArrangement,
+    "path": PathArrangement,
 }
 
 
@@ -129,6 +152,10 @@ def _arrangement_from_dict(data: dict) -> Arrangement:
         v = data[f.name]
         if f.name == "nodes":
             values[f.name] = tuple(_node_from_dict(n) for n in v)
+        elif f.name == "points":
+            values[f.name] = tuple((_finite(x), _finite(y)) for x, y in v)
+        elif f.name == "closed":
+            values[f.name] = bool(v)
         else:
             values[f.name] = _finite(v) if f.name.endswith(("_mm", "_deg")) else str(v)
     return cls(**values)

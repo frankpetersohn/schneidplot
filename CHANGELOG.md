@@ -3,6 +3,8 @@
 ## Unreleased
 
 - **Text direkt setzen:** alle installierten Schriften und ein eigener Schriftordner, Versalhöhe in mm, mehrzeilig, Ausrichtung, Zeilenabstand, Laufweite, Einpassen auf eine Breite, künstlich fett und kursiv
+- **Text entlang einer Kontur aus einem Motiv** (Rechtsklick › „Als Textpfad verwenden“)
+- Warnung, wenn sich Buchstaben auf engen Kurven berühren
 - **Text auf freier Bézierkurve**, mit Knoten und Anfassern auf der Arbeitsfläche
 - **Text auf Kreisbogen und als Stempel**, Leitlinie wahlweise mitschneiden
 - Überlappende Buchstaben werden zu einer Kontur verschmolzen

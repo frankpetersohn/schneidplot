@@ -19,5 +19,5 @@ Gleiche Kurve, Leitlinie mitschneiden aus.
 
 ## Ergebnis
 
-Auffälligkeiten: 
+**Rückmeldung von Frank (Dezember 2026):** Test in Ordnung. Einzelne Messwerte wurden nicht notiert.
 

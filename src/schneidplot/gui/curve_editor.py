@@ -11,7 +11,7 @@ from PySide6.QtGui import QColor, QPainterPath, QPainterPathStroker, QPen, QTran
 from PySide6.QtWidgets import QGraphicsItem
 
 from schneidplot.text import curves
-from schneidplot.text.spec import BezierArrangement, BezierNode
+from schneidplot.text.spec import BezierArrangement, BezierNode, PathArrangement
 
 if TYPE_CHECKING:
     from schneidplot.app import MainWindow
@@ -202,6 +202,79 @@ class CurveEditor(QGraphicsItem):
             self.selected = segment + 1
             self.flush()
         event.accept()
+
+
+class StartHandle(QGraphicsItem):
+    """Griff für den Startpunkt des Texts auf einer geschlossenen Kontur."""
+
+    def __init__(self, item: TextItem, window: MainWindow):
+        super().__init__()
+        self.item, self.window = item, window
+        self.start = item.spec.arrangement.start_mm
+        self._points = None
+        self._line: curves.SampledPath | None = None
+        self._timer = QTimer()
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(UPDATE_MS)
+        self._timer.timeout.connect(self.flush)
+        self.setZValue(1000)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip("Ziehen: Startpunkt des Texts")
+
+    def sync(self) -> None:
+        self.prepareGeometryChange()
+        if not self._timer.isActive():
+            self.start = self.item.spec.arrangement.start_mm
+        self.update()
+
+    def flush(self) -> None:
+        self._timer.stop()
+        a = self.item.spec.arrangement
+        if self.item.scene() is None or not isinstance(a, PathArrangement) or a.start_mm == self.start:
+            return
+        self.item.set_spec(replace(self.item.spec, arrangement=replace(a, start_mm=self.start)))
+        self.window.on_text_changed(self.item)
+
+    def delete_selected(self) -> bool:
+        return False  # Entf löscht das Textfeld
+
+    def position(self) -> QPointF:
+        a = self.item.spec.arrangement
+        if self._points is not a.points:
+            self._points = a.points
+            path = curves.polyline_samples(a.points, a.closed)
+            self._line = curves.SampledPath(path, closed=a.closed) if path else None
+        x, y = self._line.at(self.start)[:2] if self._line else a.points[0]
+        return self.item.text_to_scene(x, y)
+
+    def boundingRect(self) -> QRectF:
+        s = GRAB_PX / self.window.view.px_per_mm()
+        p = self.position()
+        return QRectF(p.x() - s, p.y() - s, 2 * s, 2 * s)
+
+    def paint(self, painter, option, widget=None):
+        p = painter.worldTransform().map(self.position())
+        painter.save()
+        painter.setWorldTransform(QTransform())
+        painter.setPen(QPen(Qt.white, 2))
+        painter.setBrush(COL_CURVE)
+        painter.drawEllipse(p, GRAB_PX - 1, GRAB_PX - 1)
+        painter.restore()
+
+    def mousePressEvent(self, event):
+        event.setAccepted(event.button() == Qt.LeftButton)
+
+    def mouseMoveEvent(self, event):
+        a = self.item.spec.arrangement
+        s, _ = curves.nearest_on_polyline(a.points, a.closed, *self.item.scene_to_text(event.scenePos()))
+        self.prepareGeometryChange()
+        self.start = round(s, 1)
+        self.update()
+        if not self._timer.isActive():
+            self._timer.start()
+
+    def mouseReleaseEvent(self, event):
+        self.flush()
 
 
 class CurveDrawing:

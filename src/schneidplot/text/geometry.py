@@ -118,6 +118,15 @@ def has_thin_strokes(contours: list[Contour], min_stroke_mm: float) -> bool:
     return False
 
 
+def measure(contours: list[Contour]) -> tuple[float, int]:
+    """Fläche (Löcher abgezogen) und Anzahl der getrennten Teile verschmolzener Konturen."""
+    areas = [
+        sum(p[0] * q[1] - q[0] * p[1] for p, q in zip(c, c[1:] + c[:1], strict=True)) / 2 for c in contours
+    ]
+    total = sum(areas)  # Löcher laufen andersherum als Außenkonturen
+    return abs(total), sum(1 for a in areas if a * total > 0)
+
+
 def rect_hits(contours: list[Contour], x0: float, y0: float, x1: float, y1: float) -> bool:
     """Liegt ein Teil der gefüllten Konturen in diesem Rechteck?"""
     return area_hits(contours, [[(x0, y0), (x1, y0), (x1, y1), (x0, y1)]])
