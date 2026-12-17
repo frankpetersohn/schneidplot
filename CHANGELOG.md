@@ -9,7 +9,7 @@ Texte entstehen jetzt direkt in SchneidPlot, und Anordnungen lassen sich als Pro
 - **Text direkt setzen:** alle installierten Schriften und ein eigener Schriftordner, Versalhöhe in mm, mehrzeilig, Ausrichtung, Zeilenabstand, Laufweite, Einpassen auf eine Breite, künstlich fett und kursiv. Leerzeichen am Zeilenrand rücken den Text ein.
 - **Text auf Kreisbogen und als Stempel**
 - **Text auf freier Bézierkurve**, mit Knoten und Anfassern auf der Arbeitsfläche
-- **Text entlang einer Kontur aus einem Motiv** (Rechtsklick › „Als Textpfad verwenden“)
+- **Text entlang einer Kontur aus einem Motiv** (Rechtsklick › „Als Textpfad verwenden“). Noch nicht am Plotter getestet, bitte zuerst ein Probestück schneiden.
 - Leitlinien von Bogen, Stempel, Kurve und Pfad wahlweise mitschneiden
 - Überlappende Buchstaben werden zu einer Kontur verschmolzen
 - Schriftauswahl mit Vorschau, Suche und Favoriten
