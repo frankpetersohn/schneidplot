@@ -101,3 +101,58 @@ def test_svg_arcs_and_ellipse(tmp_path):
     assert all(closed for _, closed in polys)
     _, _, x1, y1 = plotcore.bbox(polys)
     assert y1 == pytest.approx(40, abs=0.01)  # Breite 5..45 mm -> 40 mm quer
+
+
+# --- Druckerwarteschlange -------------------------------------------------- #
+
+
+def test_status_bits_match_winspool():
+    win32print = pytest.importorskip("win32print")
+    for name, value in vars(plotcore).items():
+        if name.startswith(("JOB_STATUS_", "PRINTER_STATUS_", "PRINTER_ATTRIBUTE_")):
+            assert getattr(win32print, name) == value, name
+
+
+def test_printer_problem():
+    assert plotcore.printer_problem(0, 0) is None
+    assert plotcore.printer_problem(plotcore.PRINTER_STATUS_ERROR, 0) == "Fehler"
+    assert plotcore.printer_problem(0, plotcore.PRINTER_ATTRIBUTE_WORK_OFFLINE) == "offline"
+    both = plotcore.PRINTER_STATUS_PAUSED | plotcore.PRINTER_STATUS_PAPER_OUT
+    assert plotcore.printer_problem(both, 0) == "angehalten, kein Material"
+
+
+def test_job_problem():
+    job = plotcore.QueueJob(7, "SchneidPlot", plotcore.JOB_STATUS_PRINTING)
+    assert job.problem is None and not job.done
+    job = plotcore.QueueJob(7, "SchneidPlot", plotcore.JOB_STATUS_ERROR | plotcore.JOB_STATUS_PRINTING)
+    assert job.problem == "Fehler"
+    assert plotcore.QueueJob(7, "x", 0, "Gerät antwortet nicht").problem == "Gerät antwortet nicht"
+    assert plotcore.QueueJob(7, "x", plotcore.JOB_STATUS_PRINTED).done
+
+
+def test_queue_warnings_empty():
+    assert plotcore.QueueState(None, []).warnings() == []
+
+
+def test_queue_warnings_blocked_queue():
+    """Der Fall vom Dezember 2026: ein Auftrag mit Fehler, dahinter wartende."""
+    jobs = [
+        plotcore.QueueJob(7, "SchneidPlot", plotcore.JOB_STATUS_ERROR | plotcore.JOB_STATUS_PRINTING),
+        plotcore.QueueJob(8, "SchneidPlot", 0),
+    ]
+    text = "\n".join(plotcore.QueueState("Fehler", jobs).warnings())
+    assert "Der Drucker meldet: Fehler" in text
+    assert "2 ältere Aufträge" in text
+    assert "Nr. 7" in text and "blockiert" in text
+
+
+def test_queue_warnings_ignore_own_job():
+    jobs = [plotcore.QueueJob(9, "SchneidPlot", 0)]
+    assert plotcore.QueueState(None, jobs).warnings(ignore_job=9) == []
+    assert plotcore.QueueState(None, jobs).job(9) is jobs[0]
+    assert plotcore.QueueState(None, jobs).job(10) is None
+
+
+def test_queue_state_without_windows(monkeypatch):
+    monkeypatch.setattr(plotcore.sys, "platform", "linux")
+    assert plotcore.queue_state("MIMAKI CG-60SR") is None

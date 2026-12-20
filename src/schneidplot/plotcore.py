@@ -13,6 +13,8 @@ from __future__ import annotations
 import math
 import re
 import sys
+from dataclasses import dataclass, field
+from typing import NamedTuple
 
 Polyline = tuple[list[tuple[float, float]], bool]
 
@@ -234,13 +236,18 @@ def list_printers() -> list[str]:
     return [p[2] for p in win32print.EnumPrinters(flags)]
 
 
-def send_raw(printer_name: str, data: bytes, job_name: str = "SchneidPlot") -> int:
+class Sent(NamedTuple):
+    written: int  # Bytes
+    job_id: int  # Auftragsnummer in der Windows-Warteschlange
+
+
+def send_raw(printer_name: str, data: bytes, job_name: str = "SchneidPlot") -> Sent:
     """Sendet Bytes unverändert (RAW) an die Windows-Druckerwarteschlange."""
     import win32print
 
     handle = win32print.OpenPrinter(printer_name)
     try:
-        win32print.StartDocPrinter(handle, 1, (job_name, None, "RAW"))
+        job_id = win32print.StartDocPrinter(handle, 1, (job_name, None, "RAW"))
         try:
             win32print.StartPagePrinter(handle)
             written = win32print.WritePrinter(handle, data)
@@ -249,4 +256,128 @@ def send_raw(printer_name: str, data: bytes, job_name: str = "SchneidPlot") -> i
             win32print.EndDocPrinter(handle)
     finally:
         win32print.ClosePrinter(handle)
-    return written
+    return Sent(written, job_id)
+
+
+# --------------------------------------------------------------------------- #
+# Warteschlange prüfen (Windows)
+#
+# Der RAW-Druck kommt ohne Fehler zurück, sobald die Daten in der Warteschlange
+# liegen. Ob der Plotter sie annimmt, steht nur im Status der Aufträge. Ein Auftrag
+# mit Fehler bleibt stehen und blockiert alle späteren (Dezember 2026).
+# --------------------------------------------------------------------------- #
+
+# Statusbits aus winspool.h, hier fest, damit die Auswertung ohne pywin32 testbar ist
+JOB_STATUS_PAUSED = 0x1
+JOB_STATUS_ERROR = 0x2
+JOB_STATUS_DELETING = 0x4
+JOB_STATUS_PRINTING = 0x10
+JOB_STATUS_OFFLINE = 0x20
+JOB_STATUS_PAPEROUT = 0x40
+JOB_STATUS_PRINTED = 0x80
+JOB_STATUS_DELETED = 0x100
+JOB_STATUS_BLOCKED_DEVQ = 0x200
+JOB_STATUS_USER_INTERVENTION = 0x400
+JOB_STATUS_COMPLETE = 0x1000
+
+PRINTER_STATUS_PAUSED = 0x1
+PRINTER_STATUS_ERROR = 0x2
+PRINTER_STATUS_PAPER_JAM = 0x8
+PRINTER_STATUS_PAPER_OUT = 0x10
+PRINTER_STATUS_OFFLINE = 0x80
+PRINTER_STATUS_USER_INTERVENTION = 0x100000
+PRINTER_STATUS_NOT_AVAILABLE = 0x1000
+PRINTER_ATTRIBUTE_WORK_OFFLINE = 0x400
+
+_PRINTER_PROBLEMS = (
+    (PRINTER_STATUS_ERROR, "Fehler"),
+    (PRINTER_STATUS_OFFLINE, "offline"),
+    (PRINTER_STATUS_NOT_AVAILABLE, "nicht verfügbar"),
+    (PRINTER_STATUS_PAUSED, "angehalten"),
+    (PRINTER_STATUS_PAPER_OUT, "kein Material"),
+    (PRINTER_STATUS_PAPER_JAM, "Materialstau"),
+    (PRINTER_STATUS_USER_INTERVENTION, "Eingriff am Gerät nötig"),
+)
+
+_JOB_PROBLEMS = (
+    (JOB_STATUS_ERROR, "Fehler"),
+    (JOB_STATUS_OFFLINE, "offline"),
+    (JOB_STATUS_BLOCKED_DEVQ, "vom Treiber blockiert"),
+    (JOB_STATUS_PAUSED, "angehalten"),
+    (JOB_STATUS_PAPEROUT, "kein Material"),
+    (JOB_STATUS_USER_INTERVENTION, "Eingriff am Gerät nötig"),
+)
+
+
+def printer_problem(status: int, attributes: int) -> str | None:
+    """Klartext für einen Drucker, der nicht bereit ist, sonst None."""
+    texts = [text for bit, text in _PRINTER_PROBLEMS if status & bit]
+    if attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE and "offline" not in texts:
+        texts.append("offline")
+    return ", ".join(texts) or None
+
+
+@dataclass
+class QueueJob:
+    job_id: int
+    document: str
+    status: int
+    status_text: str = ""  # Text, den der Port-Monitor selbst setzt
+
+    @property
+    def problem(self) -> str | None:
+        texts = [text for bit, text in _JOB_PROBLEMS if self.status & bit]
+        if self.status_text:
+            texts.append(self.status_text)
+        return ", ".join(texts) or None
+
+    @property
+    def done(self) -> bool:
+        return bool(self.status & (JOB_STATUS_PRINTED | JOB_STATUS_COMPLETE | JOB_STATUS_DELETED))
+
+
+@dataclass
+class QueueState:
+    printer_problem: str | None
+    jobs: list[QueueJob] = field(default_factory=list)
+
+    def job(self, job_id: int) -> QueueJob | None:
+        return next((j for j in self.jobs if j.job_id == job_id), None)
+
+    def warnings(self, ignore_job: int | None = None) -> list[str]:
+        """Hinweise vor dem Senden: Drucker nicht bereit, alte Aufträge, blockierende Fehler."""
+        out = []
+        if self.printer_problem:
+            out.append(f"Der Drucker meldet: {self.printer_problem}.")
+        old = [j for j in self.jobs if j.job_id != ignore_job and not j.done]
+        if old:
+            n = f"{len(old)} ältere Aufträge liegen" if len(old) > 1 else "1 älterer Auftrag liegt"
+            out.append(f"{n} noch in der Warteschlange und werden zuerst geschnitten.")
+        for j in old:
+            if j.problem:
+                out.append(
+                    f"Auftrag Nr. {j.job_id} („{j.document}“) meldet: {j.problem}. "
+                    "Er blockiert die Warteschlange."
+                )
+        return out
+
+
+def queue_state(printer_name: str) -> QueueState | None:
+    """Status des Druckers und seiner Aufträge. None, wenn er sich nicht abfragen lässt."""
+    if sys.platform != "win32":
+        return None
+    try:
+        import win32print
+    except ImportError:
+        return None
+    handle = win32print.OpenPrinter(printer_name)
+    try:
+        info = win32print.GetPrinter(handle, 2)
+        raw = win32print.EnumJobs(handle, 0, -1, 1)
+    finally:
+        win32print.ClosePrinter(handle)
+    jobs = [
+        QueueJob(j["JobId"], j.get("pDocument") or "", j.get("Status") or 0, j.get("pStatus") or "")
+        for j in raw
+    ]
+    return QueueState(printer_problem(info.get("Status") or 0, info.get("Attributes") or 0), jobs)

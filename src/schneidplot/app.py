@@ -48,9 +48,11 @@ from PySide6.QtWidgets import (
 )
 
 from schneidplot import __version__, plotcore
+from schneidplot.gui import errors
 from schneidplot.gui.curve_editor import CurveDrawing, CurveEditor, StartHandle
 from schneidplot.gui.font_dialog import read_list
 from schneidplot.gui.items import COL_WEED, JobItem, PlotItem, to_path
+from schneidplot.gui.send_watch import SendWatch
 from schneidplot.gui.text_item import TextItem
 from schneidplot.gui.text_panel import TextPanel
 from schneidplot.gui.text_settings import TextSettingsDialog, read_limits
@@ -404,6 +406,7 @@ class MainWindow(QMainWindow):
         self._updating = False
 
         self.curve_editor: CurveEditor | StartHandle | None = None
+        self.send_watch: SendWatch | None = None
         self._font_thread: threading.Thread | None = None
         self._font_timer = QTimer(self)
         self._font_timer.setInterval(50)
@@ -1439,21 +1442,39 @@ class MainWindow(QMainWindow):
                 self.statusBar().showMessage(f"Gespeichert: {path} ({len(data)} Bytes)", 8000)
             return
 
-        if (
-            QMessageBox.question(
-                self,
-                APP_NAME,
-                f"An „{printer}“ senden?\n\n{summary}\n\nPlotter im REMOTE-Modus? Ursprung gesetzt?",
-            )
-            != QMessageBox.Yes
-        ):
+        question = f"An „{printer}“ senden?\n\n{summary}\n\nPlotter im REMOTE-Modus? Ursprung gesetzt?"
+        warnings = self._queue_warnings(printer)
+        if warnings:
+            question = "ACHTUNG:\n" + "\n".join(f"• {w}" for w in warnings) + "\n\n" + question
+        if QMessageBox.question(self, APP_NAME, question) != QMessageBox.Yes:
             return
         try:
-            n = plotcore.send_raw(printer, data)
+            sent = plotcore.send_raw(printer, data)
         except Exception as e:  # noqa: BLE001
             QMessageBox.critical(self, APP_NAME, f"Senden fehlgeschlagen:\n{e}")
             return
-        self.statusBar().showMessage(f"{n} Bytes an „{printer}“ gesendet.", 8000)
+        self.statusBar().showMessage(
+            f"{sent.written} Bytes an „{printer}“ gesendet (Auftrag Nr. {sent.job_id})."
+        )
+        self._watch_job(printer, sent.job_id)
+
+    def _queue_warnings(self, printer: str) -> list[str]:
+        """Hinweise zur Warteschlange vor dem Senden. Lässt sie sich nicht abfragen, keine."""
+        try:
+            state = plotcore.queue_state(printer)
+        except Exception:  # noqa: BLE001
+            return []
+        return state.warnings() if state is not None else []
+
+    def _watch_job(self, printer: str, job_id: int) -> None:
+        """Gesendeten Auftrag beobachten, ein älterer Wächter hört auf."""
+        if self.send_watch is not None:
+            self.send_watch.stop()
+            self.send_watch.deleteLater()
+        self.send_watch = SendWatch(printer, job_id, self)
+        self.send_watch.message.connect(lambda text: self.statusBar().showMessage(text))
+        self.send_watch.failed.connect(lambda text: QMessageBox.warning(self, APP_NAME, text))
+        self.send_watch.start()
 
     def _confirm_texts(self, texts: list[TextItem]) -> bool:
         """Nachfragen, bevor Spiegelschrift oder eine Ersatzschrift geschnitten wird."""
@@ -1505,6 +1526,7 @@ def main():
             ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("SchneidPlot.App")
         except Exception:  # noqa: BLE001
             pass
+    errors.install()
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     translator = QTranslator(app)  # deutsche Knöpfe in den Standarddialogen
