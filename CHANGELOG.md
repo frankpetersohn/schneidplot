@@ -1,5 +1,13 @@
 # Änderungen
 
+## [Unveröffentlicht]
+
+### Senden
+
+- **Warteschlange vor dem Senden prüfen:** Liegen noch alte Aufträge in der Warteschlange, hat einer davon einen Fehler oder ist der Drucker offline, warnt SchneidPlot in der Rückfrage vor dem Senden. Ein Auftrag mit Fehler hält alle späteren auf, dann passiert am Plotter scheinbar nichts.
+- **Gesendeten Auftrag beobachten:** Die Statusleiste zeigt die Auftragsnummer und den Fortschritt. Nimmt der Plotter den Auftrag nicht an, erscheint eine Warnung mit Hinweisen. Noch nicht am Plotter getestet.
+- **Unerwartete Fehler werden angezeigt** und in `%LOCALAPPDATA%\SchneidPlot\fehler.log` protokolliert, statt im Programm ohne Konsole spurlos zu verschwinden.
+
 ## [0.2.0] – 2026-12-17
 
 Texte entstehen jetzt direkt in SchneidPlot, und Anordnungen lassen sich als Projekt speichern.
