@@ -187,9 +187,16 @@ def _with_overcut(pts: list[tuple[float, float]], overcut_mm: float) -> list[tup
 
 
 def to_hpgl(
-    polylines: list[Polyline], step_mm: float = 0.025, overcut_mm: float = 1.0, sort_inner_first: bool = True
+    polylines: list[Polyline],
+    step_mm: float = 0.025,
+    overcut_mm: float = 1.0,
+    sort_inner_first: bool = True,
+    speed_cm_s: int = 0,
 ) -> str:
-    """Erzeugt MGL-IIc/HP-GL. Koordinaten in mm relativ zum Plotter-Ursprung."""
+    """Erzeugt MGL-IIc/HP-GL. Koordinaten in mm relativ zum Plotter-Ursprung.
+
+    speed_cm_s = 0: kein VS, es gilt die Geschwindigkeit aus CUT1 bis CUT3 am Gerät.
+    """
 
     def area(item: Polyline) -> float:
         x0, y0, x1, y1 = bbox([item])
@@ -201,6 +208,8 @@ def to_hpgl(
         return round(v / step_mm)
 
     cmds = ["IN", "SP1"]
+    if speed_cm_s > 0:
+        cmds.append(f"VS{int(speed_cm_s)}")
     for pts, closed in items:
         if closed and overcut_mm > 0:
             pts = _with_overcut(pts, overcut_mm)

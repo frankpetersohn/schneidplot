@@ -18,7 +18,9 @@
 | Ursprung | LOCAL, Messer mit den Jog-Tasten positionieren, ENTER | liegt unten rechts im Schneidbereich |
 | Empfangsbereit | REMOTE-Taste | wechselt zwischen LOCAL und REMOTE |
 
-Druck, Geschwindigkeit und Messer-Offset sind die Werkzeugeinstellungen CUT1 bis CUT3 am Gerät. SchneidPlot setzt sie nicht.
+Druck, Geschwindigkeit und Messer-Offset sind die Werkzeugeinstellungen CUT1 bis CUT3 am Gerät. SchneidPlot setzt Druck und Offset nie. Die Geschwindigkeit sendet es nur, wenn unter „Schneiden“ ein Wert eingestellt ist (Standard: „vom Gerät“). Das Gerät kennt 1–10 cm/s in 1er-Schritten und 10–60 cm/s in 5er-Schritten.
+
+**Noch nicht am Plotter getestet:** Übernimmt der CG-60SR den gesendeten `VS`-Wert, oder hat die Einstellung am Bedienfeld Vorrang?
 
 **ASCII DUMP:** Mit dieser Funktion druckt der Plotter die empfangenen Daten als Text aus. Damit lässt sich herausfinden, was FineCut sendet, zum Beispiel für die Abfrage der Blattgröße.
 
@@ -39,6 +41,7 @@ SchneidPlot verwendet nur diese Befehle:
 | `SP1;` / `SP0;` | Werkzeug wählen / ablegen |
 | `PUx,y;` | Messer hoch, zu (x,y) fahren |
 | `PDx,y,x,y,…;` | Messer runter, Linienzug schneiden |
+| `VSn;` | Geschwindigkeit in cm/s, nur wenn in SchneidPlot eingestellt |
 
 Einheiten: Bei STEP SIZE 0,025 mm entsprechen 40 Einheiten 1 mm, bei 0,01 mm sind es 100 Einheiten.
 

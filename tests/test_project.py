@@ -13,7 +13,7 @@ SQUARE = [([(0.0, 0.0), (10.1234, 0.0), (10.0, 10.0), (0.0, 0.0)], True), ([(1.0
 def sample():
     return pr.Project(
         pr.Material(800, 500),
-        pr.Cutting(0.5, 0.25, False, True, 7.5),
+        pr.Cutting(0.5, 0.25, False, True, 7.5, 30),
         [
             pr.ImportElement("logo.svg", SQUARE, pr.Transform(1 / 3, 5, 1.5, 2, 90, True)),
             pr.TextElement(TextSpec("Größe\n„Ä“", FontRef("Fira Sans", "Bold")), pr.Transform(3, 4)),
@@ -81,6 +81,16 @@ def test_invalid_items(item):
     data = json.loads(json.dumps({"format_version": 1, "items": [item]}))
     with pytest.raises(pr.ProjectError):
         pr.from_dict(data)
+
+
+def test_version_4_without_speed():
+    assert pr.from_dict({"format_version": 4, "cutting": {"overcut_mm": 2}}).cutting.speed_cm_s == 0
+
+
+@pytest.mark.parametrize("speed", [-1, 2.5, "20", True])
+def test_invalid_speed(speed):
+    with pytest.raises(pr.ProjectError):
+        pr.from_dict({"format_version": 5, "cutting": {"speed_cm_s": speed}})
 
 
 def test_reads_version_1():

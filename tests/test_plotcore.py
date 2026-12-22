@@ -58,6 +58,12 @@ def test_to_hpgl_units_and_frame():
     assert h.endswith("PU0,0;SP0;")
 
 
+def test_speed_only_when_set():
+    assert "VS" not in plotcore.to_hpgl([square(10)], overcut_mm=0)
+    h = plotcore.to_hpgl([square(10)], overcut_mm=0, speed_cm_s=20)
+    assert h.startswith("IN;SP1;VS20;PU")
+
+
 def test_step_size_0_01():
     h = plotcore.to_hpgl([square(10)], step_mm=0.01, overcut_mm=0)
     assert "PD1000,0" in h

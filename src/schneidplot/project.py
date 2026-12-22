@@ -16,7 +16,8 @@ from schneidplot import __version__
 from schneidplot.plotcore import Polyline
 from schneidplot.text.spec import TextSpec
 
-FORMAT_VERSION = 4  # 2: Text auf Kreisbogen und Stempel, 3: Bézierkurve, 4: Pfad aus Motiv
+FORMAT_VERSION = 5  # 2: Text auf Kreisbogen und Stempel, 3: Bézierkurve, 4: Pfad aus Motiv,
+# 5: Schneidgeschwindigkeit
 SUFFIX = ".schneidplot"
 
 
@@ -60,6 +61,7 @@ class Cutting:
     inner_first: bool = True
     weed_frame: bool = False
     weed_margin_mm: float = 5.0
+    speed_cm_s: int = 0  # 0 = Einstellung am Gerät, sonst wird VS gesendet
 
 
 @dataclass(frozen=True)
@@ -151,6 +153,7 @@ def from_dict(data: dict) -> Project:
                 bool(c.get("inner_first", dc.inner_first)),
                 bool(c.get("weed_frame", dc.weed_frame)),
                 _number(c.get("weed_margin_mm", dc.weed_margin_mm)),
+                _speed(c.get("speed_cm_s", dc.speed_cm_s)),
             ),
             [_item(i) for i in data.get("items", [])],
         )
@@ -162,6 +165,12 @@ def _number(v) -> float:
     v = float(v)
     if not math.isfinite(v):
         raise ValueError("ungültige Zahl")
+    return v
+
+
+def _speed(v) -> int:
+    if isinstance(v, bool) or not isinstance(v, int) or v < 0:
+        raise ValueError("ungültige Geschwindigkeit")
     return v
 
 

@@ -91,6 +91,22 @@ def test_plot_to_file_with_weed_frame(window, tmp_path, monkeypatch):
     assert plotcore.bbox(polys) == pytest.approx((0, 0, 20, 30))
 
 
+@pytest.mark.parametrize(("speed", "expected"), [(0, None), (20, "VS20;")])
+def test_plot_speed(window, tmp_path, monkeypatch, speed, expected):
+    target = tmp_path / "out.hpgl"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(target), ""))
+    window.add_job("a", rect_poly(10, 20)).setPos(10, 10)
+    window.speed.setValue(speed)
+    assert window.speed.text() == ("vom Gerät" if speed == 0 else "20 cm/s")
+    window.plot(force_file=True)
+    h = target.read_text()
+    if expected:
+        assert expected in h
+    else:
+        assert "VS" not in h
+    assert window.project().cutting.speed_cm_s == speed
+
+
 def test_plot_nothing(window, dialogs):
     window.plot(force_file=True)
     assert dialogs.texts == ["Nichts zu schneiden."]

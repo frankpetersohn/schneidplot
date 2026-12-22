@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -553,6 +554,16 @@ class MainWindow(QMainWindow):
         self.segment.setToolTip(
             "Max. Länge der Linienstücke, in die Kurven zerlegt werden (gilt für Texte und beim Einfügen von SVG)"
         )
+        self.speed = QSpinBox()
+        self.speed.setRange(0, 60)
+        self.speed.setSuffix(" cm/s")
+        self.speed.setSpecialValueText("vom Gerät")
+        self.speed.setValue(int(s.value("speed", 0)))
+        self.speed.setToolTip(
+            "„vom Gerät“ = Einstellung CUT1 bis CUT3 am Plotter. Sonst sendet SchneidPlot die Geschwindigkeit (VS).\n"
+            "Der Plotter kennt 1–10 cm/s in 1er-Schritten und 10–60 cm/s in 5er-Schritten."
+        )
+        self.speed.valueChanged.connect(self.update_title)
         self.inner_first = QCheckBox("Innen vor außen")
         self.inner_first.setChecked(s.value("inner_first", "true") == "true")
         self.weed = QCheckBox("Entgitterrahmen")
@@ -569,6 +580,7 @@ class MainWindow(QMainWindow):
             wdg.toggled.connect(self.update_title)
         f.addRow("Überschnitt:", self.overcut)
         f.addRow("Kurvensegment:", self.segment)
+        f.addRow("Geschwindigkeit:", self.speed)
         f.addRow("", self.inner_first)
         f.addRow("", self.weed)
         f.addRow("Rahmenabstand:", self.weed_margin)
@@ -978,6 +990,7 @@ class MainWindow(QMainWindow):
                 self.inner_first.isChecked(),
                 self.weed.isChecked(),
                 self.weed_margin.value(),
+                self.speed.value(),
             ),
             items,
         )
@@ -1079,6 +1092,7 @@ class MainWindow(QMainWindow):
         self.inner_first.setChecked(c.inner_first)
         self.weed.setChecked(c.weed_frame)
         self.weed_margin.setValue(c.weed_margin_mm)
+        self.speed.setValue(c.speed_cm_s)
         for e in project.items:
             t = e.transform
             if isinstance(e, TextElement):
@@ -1423,12 +1437,16 @@ class MainWindow(QMainWindow):
         if not self._confirm_texts([j for j in jobs if isinstance(j, TextItem)]):
             return
 
-        hpgl = plotcore.to_hpgl(polylines, self.step_mm(), self.overcut.value(), self.inner_first.isChecked())
+        speed = self.speed.value()
+        hpgl = plotcore.to_hpgl(
+            polylines, self.step_mm(), self.overcut.value(), self.inner_first.isChecked(), speed
+        )
         data = hpgl.encode("ascii")
         summary = (
             f"Bereich: {x1 - x0:.1f} × {y1 - y0:.1f} mm "
             f"(ab X {x0:.1f} / Y {y0:.1f})\n"
-            f"Konturen: {len(polylines)}, Schnittlänge {plotcore.cut_length_mm(polylines) / 1000:.2f} m"
+            f"Konturen: {len(polylines)}, Schnittlänge {plotcore.cut_length_mm(polylines) / 1000:.2f} m\n"
+            f"Geschwindigkeit: {f'{speed} cm/s' if speed else 'vom Gerät'}"
         )
 
         printer = self.printer.currentText()
@@ -1510,6 +1528,7 @@ class MainWindow(QMainWindow):
         s.setValue("inner_first", "true" if self.inner_first.isChecked() else "false")
         s.setValue("weed", "true" if self.weed.isChecked() else "false")
         s.setValue("weed_margin", self.weed_margin.value())
+        s.setValue("speed", self.speed.value())
         s.setValue("step", self.step.currentText())
         if self.printer.currentText() != SAVE_TO_FILE:
             s.setValue("printer", self.printer.currentText())

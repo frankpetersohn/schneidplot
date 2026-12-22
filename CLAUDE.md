@@ -40,7 +40,7 @@ GUI-Tests ohne Bildschirm (Linux/CI): `QT_QPA_PLATFORM=offscreen`. Modale Dialog
 - **Koordinatensystem = Plotter:** Ursprung **unten rechts** (von vorn gesehen). **X = Vorschub** (auf dem Bildschirm nach oben), **Y = Wagen/quer** (nach links). Die Scene-Koordinaten in Qt *sind* Plotterkoordinaten. Die Drehung passiert nur über die View-Transformation `QTransform(0, -s, -s, 0, 0, 0)`.
 - **SVG-Import:** SVG rechts → Plotter −Y, SVG unten → Plotter −X. Danach normalisieren (linke untere Ecke der Bounding Box = 0,0). So steht ein Motiv auf dem Bildschirm richtig herum. So kommt es auch aus dem Plotter (Hardwaretest Dezember 2026).
 - **Polylinie** = `(list[(x_mm, y_mm)], geschlossen: bool)`. Kurven werden beim Import segmentiert.
-- **Plotter-Einstellungen** (Druck, Geschwindigkeit, Messer-Offset) kommen vom Gerät. Die Software sendet keine `VS`/`FS`-Befehle.
+- **Plotter-Einstellungen:** Druck und Messer-Offset kommen vom Gerät. Die Geschwindigkeit wird nur gesendet (`VS`), wenn sie im Projekt gesetzt ist, sonst gilt CUT1–3 am Gerät. `FS` wird nie gesendet.
 - **Textfelder:** Versalhöhe am „H“ gemessen. Änderungen nur über `TextItem.set_spec()`. Spiegelschrift ist `mirrored` am Element, nicht in der `TextSpec`. Entscheidungen stehen in `docs/specs/textfunktion.md`.
 - **Projektformat:** Bei Änderungen `FORMAT_VERSION` in `project.py` erhöhen und alte Versionen weiter lesen.
 - **Sprache:** Bedienoberfläche, Kommentare, Doku und Commit-Nachrichten auf **Deutsch**. Bezeichner im Code auf Englisch.
